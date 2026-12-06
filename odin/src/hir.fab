@@ -2,16 +2,17 @@
 locale = "en"
 
 +++ faber
-# HIR is the S-expression artifact consumed by main.fab and emitter.fab. These
-# helpers keep node/list access, type-table interpretation, and refusal wording
-# consistent while the emitter accepts only a deliberately small scalar subset.
+# HIR is the S-expression artifact consumed by main.fab and emitter.fab. Nodes
+# represent declarations, types, and their child data; these helpers provide
+# shared node access, type-table interpretation, and refusal wording. The emitter
+# accepts only a deliberately small scalar subset.
 #
-# In the section/locale header above, `const` first binds a compile-time value;
-# `=` introduces that binding. Runtime bindings instead use type-first `let`
-# and `←`. Function results follow `→`; comparisons use symbols such as `≡`,
-# `≺`, and `≽`. `↤ ... ⊥ fallback` parses with an explicit fallback, `§`
-# joins text, and `for range a ‥ b` walks a half-open range. `for from` walks
-# the elements of a collection.
+# This file begins with `+++ toml`, the frontmatter delimiter, and sets
+# `locale = "en"`; `+++ faber` ends frontmatter and begins Faber source. First
+# syntax encountered here: `const` binds compile-time values with `=`. Runtime
+# bindings use type-first `let` and `←`; results use `→`; comparisons include
+# `≡`, `≺`, and `≽`. `↤ ... ⊥ fallback` supplies a fallback, `§` joins text,
+# `for range a ‥ b` walks a half-open range, and `for from` walks a collection.
 
 import from "norma:sexp"
 
@@ -20,10 +21,10 @@ const int TY_INT = 1
 @ public
 const int TY_TEXT = 2
 
-# A type ID is an index into the type table assembled by main.fab from the
-# HIR artifact. The table stores S-expression node IDs; -1 marks a missing or
-# invalid lookup. Alias resolution follows alias targets recursively, leaving
-# malformed or out-of-range IDs unsupported rather than indexing blindly.
+# A type ID indexes the type table assembled by main.fab; its entries are
+# S-expression node IDs. An out-of-range ID yields -1. Alias resolution follows
+# targets recursively when an alias has a target child; an alias with too few
+# children is returned as its own node. Invalid parsed targets yield -1.
 @ public
 fn type_node(list<int> type_nodes, int ty_id) → int {
     if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return -1
@@ -74,11 +75,11 @@ fn is_reduction_int_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bo
     return false
 }
 
-# Returns `exact.TY_INT`, `exact.TY_TEXT`, or `0` when unsupported.
-# The scalar code is used by emitter.fab to select supported operand handling.
-# In particular, classification and reduction eligibility are distinct: strings
-# classify but cannot be reduction accumulators, while bit-width integers can be
-# reduction-eligible without classifying here.
+# Returns `TY_INT`, `TY_TEXT`, or `0` when unsupported; the constants are
+# declared in this file. The scalar code lets emitter.fab select supported
+# operand handling. See `is_i64_or_wide_int_width` for how width forms qualify
+# for reductions; this classifier accepts only primitive int/string and sized
+# i64 integer types.
 @ public
 fn classify_type_code(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
     let int nid ← resolve_alias_node(tree, type_nodes, ty_id)
