@@ -45,9 +45,10 @@ fn resolve_alias_node(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
     return nid
 }
 
-# Reduction eligibility is narrower than scalar classification: only primitive
-# integers and supported i64/signed-bits/unsigned-bits integer widths qualify.
-# Other scalar forms may be emitted, but cannot serve as reduction accumulators.
+# Classification and reduction eligibility are distinct predicates. Strings
+# classify as scalar text but cannot be reduction accumulators; signed-bits and
+# unsigned-bits integer widths qualify for reduction but do not classify here.
+# i64 integers classify and are also reduction-eligible.
 fn is_i64_or_wide_int_width(sexp.Tree tree, int w) → bool {
     if sexp.is_symbol(tree, w) and sexp.text(tree, w) ≡ "i64" then return true
 
