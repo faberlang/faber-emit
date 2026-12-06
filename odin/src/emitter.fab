@@ -27,8 +27,8 @@ locale = "en"
 # while preserving its first refusal. `✓`/`✗` select conditional alternatives,
 # `§` interpolates generated text, `for ∞` retries name suffixes, `for range`
 # walks an integer range, and half-open `‥` denotes a loop interval. In Faber,
-# `for from` starts a walk from a supplied starting value, advancing by its
-# step; this emitter accepts counted `for range` HIR axes, not `for from` walks.
+# `for from xs let x` traverses the elements of a collection `xs`; this emitter
+# lowers counted `for range` HIR axes rather than general collection walks.
 # `copy` snapshots locals for restoration.
 #
 # State and refusal helpers come first, followed by HIR expression dispatch,
