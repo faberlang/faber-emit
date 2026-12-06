@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+# diffcheck: run
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    let tf32[2, 2] grid ← flat ↦ tf32[2, 2]
+    let f32 corner ← grid.get([1, 0])
+    print corner
+    let tf32[4] line ← tf32[4] {}
+    let f32 second ← line.get([1])
+    print second
+}

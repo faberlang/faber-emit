@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+# `x ↑` on a sized integer is a store check: the runner traps at 256, BASIC
+# would print it. Rejected by name.
+
+main {
+    mut u8 x ← 255
+    print "start"
+    x ↑
+    print x
+}

@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    let tf32[4] a ← tf32[4] {}
+    let f32 total ← a.sum()
+    print total
+}

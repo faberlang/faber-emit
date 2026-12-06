@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
++++ faber
+# diffcheck: run
+
+# Strings: variables, concatenation, length, comparison, parameters, results,
+# and a switch on text. Printable ASCII only on this target.
+
+fn greet(string who) → string {
+    return "Hi, " + who
+}
+
+fn rank(string key) → int {
+    switch key {
+        case "a" {
+            return 1
+        }
+        case "b" {
+            return 2
+        }
+        default {
+            return 0
+        }
+    }
+}
+
+main {
+    mut string line ← "ab"
+    line ← line + "cd"
+    print line
+    print line.length()
+    print greet("Ann")
+    print rank("b")
+    print rank("zz")
+    let string upper ← "Zed"
+    let string lower ← "abe"
+
+    if upper ≺ lower {
+        print "upper first"
+    }
+
+    if "10" ≺ "9" {
+        print "digits sort as text"
+    }
+
+    if "ab" ≺ "abc" {
+        print "prefix first"
+    }
+
+    let string spaced ← "  padded  "
+    print spaced
+
+    if line ≡ "abcd" {
+        print "joined"
+    }
+
+    if line ≢ lower {
+        print "differ"
+    }
+}

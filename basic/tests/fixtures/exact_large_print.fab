@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+# diffcheck: run
+
+# Exact printing of widened integer intermediates exceeding 2^32 - 1.
+
+main {
+    let int a ← 4294967295
+    print a + 1
+    print a * a
+    print 0 - a * 3
+    let int d ← (a + 5) - a
+    print d
+}

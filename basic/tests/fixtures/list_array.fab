@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
++++ faber
+# diffcheck: run
+
+# A list literal that is walked or indexed is also written into a DIM array;
+# its length is a constant (nothing resizes a list here).
+
+main {
+    let list<int> xs ← [10, 20, 30]
+    mut int total ← 0
+
+    for from xs let x {
+        total ← total + x
+    }
+
+    print total
+    print xs.length()
+    print xs[1]
+    let list<f64> ws ← [0.5, 0.25]
+    mut f64 acc ← 0.0
+
+    for from ws let w {
+        acc ← acc + w
+    }
+
+    print acc
+}

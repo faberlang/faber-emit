@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
++++ faber
+# diffcheck: run
+
+# Same-type and widening moves of sized integers carry no store check and are
+# emitted: a sized binding, a sized argument and result, widening to `int`.
+
+fn twice(u8 a) → u8 {
+    return a
+}
+
+fn widen(i32 a) → int {
+    return a
+}
+
+main {
+    let u8 a ← 5
+    let u8 b ← a
+    print b
+    print twice(b)
+    let i32 c ← 7
+    print widen(c) + 1
+    let int d ← c
+    print d
+    let f64 e ← c ↦ f64
+    print e
+}

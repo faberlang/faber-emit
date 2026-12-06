@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+# A string with a character outside printable ASCII is rejected by name.
+
+main {
+    let string word ← "café"
+    print word
+}
