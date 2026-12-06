@@ -138,6 +138,13 @@ def main() -> int:
                 "    print k\n"
                 "}\n"
             ),
+            "lockstep_explicit_descending": (
+                "main {\n"
+                "    for range 10 … 0 step 5 with 3 … 1 let i with j {\n"
+                "        print i, j\n"
+                "    }\n"
+                "}\n"
+            ),
         }
         for name, src in extra_runs.items():
             fab = tmpdir / f"{name}.fab"
@@ -145,9 +152,60 @@ def main() -> int:
             hir = emit_hir(fab)
             rc, odin_code, err = run_emitter(["emit"], hir)
             assert rc == 0, f"{name} failed rc={rc}: {err}"
+            if name == "lockstep_explicit_descending":
+                assert "r0_magnitude: u64 = u64(r0_step)" in odin_code, odin_code
+                assert "iteration sources must have equal length" in odin_code, odin_code
             if HAS_ODIN:
                 assert run_odin(odin_code, tmpdir, name) == run_faber(fab)
             print(f"PASS extra run: {name}")
+
+        # 5. Lockstep dynamic length mismatch traps before body
+        mismatch_fab = tmpdir / "lockstep_mismatch.fab"
+        mismatch_fab.write_text(
+            '+++ toml\nlocale = "en"\n\n+++ faber\n'
+            "main {\n"
+            "    let int n ← 3\n"
+            "    for exclusive n with inclusive n let i with j {\n"
+            "        print i, j\n"
+            "    }\n"
+            "}\n"
+        )
+        hir = emit_hir(mismatch_fab)
+        rc, mismatch_odin, err = run_emitter(["emit"], hir)
+        assert rc == 0, f"lockstep_mismatch failed rc={rc}: {err}"
+        assert "iteration sources must have equal length" in mismatch_odin, mismatch_odin
+        if HAS_ODIN:
+            out_file = tmpdir / "lockstep_mismatch.odin"
+            out_file.write_text(mismatch_odin)
+            proc = subprocess.run(
+                ["odin", "run", str(out_file), "-file"], capture_output=True, text=True
+            )
+            assert proc.returncode != 0, "expected lockstep mismatch to trap"
+            assert "iteration sources must have equal length" in proc.stderr, proc.stderr
+        print("PASS lockstep mismatch trap")
+
+        # 6. Native CLIF build verification
+        build_dir = tmpdir / "clif-bin"
+        build_proc = subprocess.run(
+            [FABER, "build", "--target", "clif", str(EMITTER), "-o", str(build_dir)],
+            capture_output=True,
+            text=True,
+        )
+        assert build_proc.returncode == 0, f"clif build failed:\n{build_proc.stderr}"
+        native_bin = build_dir / "main"
+        assert native_bin.exists(), f"missing compiled binary at {native_bin}"
+        cap_proc = subprocess.run(
+            [str(native_bin), "capabilities"], capture_output=True, text=True
+        )
+        assert cap_proc.returncode == 0, f"native capabilities failed: {cap_proc.stderr}"
+        assert json.loads(cap_proc.stdout)["target"] == "odin"
+        scalars_hir = emit_hir(FIXTURES / "run" / "scalars.fab")
+        emit_proc = subprocess.run(
+            [str(native_bin), "emit"], input=scalars_hir, capture_output=True, text=True
+        )
+        assert emit_proc.returncode == 0, f"native emit failed: {emit_proc.stderr}"
+        assert emit_proc.stdout == (FIXTURES / "run" / "scalars.odin").read_text()
+        print("PASS native CLIF binary")
 
     print("ALL ODIN EMITTER CHECKS PASSED")
     return 0

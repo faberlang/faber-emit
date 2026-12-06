@@ -30,6 +30,11 @@ class Axis {
     let string cond
     let string advance
     let string overflow
+    let string extent_start
+    let string extent_end
+    let string extent_step
+    let bool extent_inclusive
+    let bool extent_implied
 }
 
 @ public
@@ -63,7 +68,18 @@ fn append_indented_lines(mut list<string> out, string body_text) → void {
 
 @ public
 fn empty_axis() → Axis {
-    return Axis { binder = "", init = "", cond = "", advance = "", overflow = "" }
+    return Axis {
+        binder = "",
+        init = "",
+        cond = "",
+        advance = "",
+        overflow = "",
+        extent_start = "0",
+        extent_end = "0",
+        extent_step = "1",
+        extent_inclusive = false,
+        extent_implied = true
+    }
 }
 
 @ public
@@ -73,7 +89,18 @@ fn build_explicit_axis(string binder, string start_temp, string end_temp, string
     let string cond ← "(§ && § § §) || (!§ && § § §)"(asc, binder, up, end_temp, asc, binder, down, end_temp)
     let string advance ← "§ += (§ if § else -§)"(binder, magnitude, asc, magnitude)
     let string overflow ← "(§ && § > 9223372036854775807 - §) || (!§ && § < -9223372036854775807 - 1 + §)"(asc, binder, magnitude, asc, binder, magnitude)
-    return Axis { binder = binder, init = start_temp, cond = cond, advance = advance, overflow = overflow }
+    return Axis {
+        binder = binder,
+        init = start_temp,
+        cond = cond,
+        advance = advance,
+        overflow = overflow,
+        extent_start = start_temp,
+        extent_end = end_temp,
+        extent_step = magnitude,
+        extent_inclusive = inclusive,
+        extent_implied = false
+    }
 }
 
 @ public
@@ -82,7 +109,18 @@ fn build_implied_axis(string binder, string end_temp, string magnitude, bool inc
     let string cond ← "§ § §"(binder, op, end_temp)
     let string advance ← "§ += §"(binder, magnitude)
     let string overflow ← "§ > 9223372036854775807 - §"(binder, magnitude)
-    return Axis { binder = binder, init = "0", cond = cond, advance = advance, overflow = overflow }
+    return Axis {
+        binder = binder,
+        init = "0",
+        cond = cond,
+        advance = advance,
+        overflow = overflow,
+        extent_start = "0",
+        extent_end = end_temp,
+        extent_step = magnitude,
+        extent_inclusive = inclusive,
+        extent_implied = true
+    }
 }
 
 @ public

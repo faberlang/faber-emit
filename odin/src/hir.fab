@@ -321,14 +321,20 @@ fn construct_name(string tag) → string {
         case "while" { return "while loop" }
         case "for" { return "iteration loop" }
         case "for-lockstep" { return "lockstep iteration loop" }
+        case "for-fields" { return "concrete field walk iteration loop" }
+        case "map-fields" { return "concrete field map expression" }
         case "for-range" { return "range-product iteration loop" }
         case "reduction" { return "reduction" }
         case "carried-reduction" { return "reducta_carry_target_unsupported" }
         case "carried-reduce" { return "carried_reduce" }
         case "scan" { return "scan" }
         case "sort" { return "sort expression" }
+        case "shaped-conversion" { return "shaped_conversion_target_unsupported" }
+        case "shaped-conversion-assign" { return "shaped_conversion_target_unsupported" }
+        case "shaped-compare" { return "shaped_compare_target_unsupported" }
         case "range" { return "range value" }
         case "assign" { return "assignment" }
+        case "conversion-assign" { return "conversion assignment" }
         case "array" { return "list literal" }
         case "struct-literal" { return "genus literal" }
         case "tuple" { return "tuple" }
@@ -348,10 +354,18 @@ fn construct_name(string tag) → string {
         case "return-await" { return "await" }
         case "await" { return "await" }
         case "yield" { return "yield" }
+        case "ascribe" { return "type ascription" }
         case "conversion" { return "value conversion" }
         case "widen" { return "integer widening" }
+        case "route" { return "stream route" }
+        case "ref" { return "reference" }
         case "deref" { return "reference" }
         case "type-check" { return "type test" }
+        case "copy-into" { return "copy-into statement" }
+        case "sink-into" { return "sink-into statement" }
+        case "format" { return "format operator" }
+        case "marked" { return "value-side copy or own marker" }
+        case "error" { return "error placeholder" }
     }
 
     return tag

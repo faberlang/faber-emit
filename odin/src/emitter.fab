@@ -727,6 +727,51 @@ class OdinEmitter {
         return axes
     }
 
+    fn emit_lockstep_length_checks(mut list<string> out, list<exact.Axis> axes) → void {
+        mut list<string> lengths ← []
+        mut list<string> highs ← []
+
+        for exclusive axes.length() let idx {
+            let exact.Axis axis ← axes[idx]
+            let string magnitude ← self.claim("r§_magnitude"(idx))
+            out.append("\t§: u64 = u64(§)\n"(magnitude, axis.extent_step))
+            let string distance ← self.claim("r§_distance"(idx))
+            let string length ← self.claim("r§_length"(idx))
+            let string high ← self.claim("r§_length_high"(idx))
+            mut string active ← "true"
+
+            if axis.extent_implied {
+                let string cmp ← axis.extent_inclusive ✓ ">=" ✗ ">"
+                active ← "§ § 0"(axis.extent_end, cmp)
+            }
+            elif not axis.extent_inclusive {
+                active ← "§ != §"(axis.extent_start, axis.extent_end)
+            }
+
+            out.append("\t§: u64 = 0\n\t§: bool = false\n\tif § {\n"(length, high, active))
+            out.append(
+                "\t\t§: u64 = ((transmute(u64) i64(§) ~ 9223372036854775808) - (transmute(u64) i64(§) ~ 9223372036854775808)) if § <= § else ((transmute(u64) i64(§) ~ 9223372036854775808) - (transmute(u64) i64(§) ~ 9223372036854775808))\n"(
+                    distance,
+                    axis.extent_end,
+                    axis.extent_start,
+                    axis.extent_start,
+                    axis.extent_end,
+                    axis.extent_start,
+                    axis.extent_end
+                )
+            )
+            out.append("\t\t§ = § / §\n"(length, distance, magnitude))
+            let string increment ← axis.extent_inclusive ✓ "true" ✗ "§ % § != 0"(distance, magnitude)
+            out.append("\t\tif § {\n\t\t\t§ = § == 18446744073709551615\n\t\t\tif § { § = 0 } else { § += 1 }\n\t\t}\n\t}\n"(increment, high, length, high, length, length))
+            lengths.append(length)
+            highs.append(high)
+        }
+
+        for range 1 ‥ lengths.length() let idx {
+            out.append(«	if § != § || § != § do panic("iteration sources must have equal length")»(lengths[0], lengths[idx], highs[0], highs[idx]) + "\n")
+        }
+    }
+
     fn emit_lockstep(mut list<string> out, int kind_id) → void {
         let list<int> kk ← sexp.kids_of(self.tree, kind_id)
 
@@ -762,6 +807,8 @@ class OdinEmitter {
             self.locals ← saved_locals
             return
         }
+
+        self.emit_lockstep_length_checks(mut out, axes)
 
         mut string coord_name ← ""
 
