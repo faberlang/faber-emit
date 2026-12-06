@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+# `+++ toml` begins the file's TOML header; `locale = "en"` selects English
+# for its human-facing text. `+++ faber` ends that header and begins Faber code.
 # Odin code generation translates the canonical HIR artifact (an S-expression
 # node tree) into a small Odin program. `hir.fab` names and classifies nodes,
 # `exact.fab` supplies integer and range-axis operations, and `text.fab`
@@ -24,8 +26,10 @@ locale = "en"
 # `≢`. `∈` tests membership; `_ ? ←` deliberately discards a fallible result
 # while preserving its first refusal. `✓`/`✗` select conditional alternatives,
 # `§` interpolates generated text, `for ∞` retries name suffixes, `for range`
-# walks an integer range, and half-open `‥` denotes a loop interval. `for from`
-# is not a supported emitter walk here. `copy` snapshots locals for restoration.
+# walks an integer range, and half-open `‥` denotes a loop interval. In Faber,
+# `for from` starts a walk from a supplied starting value, advancing by its
+# step; this emitter accepts counted `for range` HIR axes, not `for from` walks.
+# `copy` snapshots locals for restoration.
 #
 # State and refusal helpers come first, followed by HIR expression dispatch,
 # counted range/reduction preparation, statement and loop dispatch, then module
@@ -51,10 +55,11 @@ locale = "en"
 #
 # Output arguments are evaluated left to right. If a later argument emits
 # prelude statements, earlier values are first saved to temporaries, preserving
-# source evaluation order. Integer output uses the exact formatter; only needed
-# `core:fmt` and exact-integer helpers are assembled into the final module.
-# Statement/block dispatch supports initialized locals, output, the described
-# range walks, pass, and valueless return. Conditional loops, value returns,
+# source evaluation order. Exact-representation integers use
+# `faber_exact_to_string`; i64-representation values are passed directly to
+# `fmt`. Module assembly includes `core:fmt` and exact-integer helpers only when
+# needed. Statement/block dispatch supports initialized locals, output, the
+# described range walks, pass, and valueless return. Conditional loops, value
 # mutation modes, break/continue, block values, annotations, and other HIR
 # constructs are refused rather than implying general Odin/HIR support.
 
