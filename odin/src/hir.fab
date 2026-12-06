@@ -45,8 +45,8 @@ fn is_reduction_int_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bo
 
     if nid ≺ 0 then return false
 
-    let string tag ← head_sym(tree, nid)
     let list<int> ks ← sexp.kids_of(tree, nid)
+    let string tag ← kids_head_sym(tree, ks)
 
     if tag ≡ "primitive" and ks.length() ≽ 2 then return sexp.text(tree, ks[1]) ≡ "int"
 
@@ -64,8 +64,8 @@ fn classify_type_code(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
 
     if nid ≺ 0 then return 0
 
-    let string tag ← head_sym(tree, nid)
     let list<int> ks ← sexp.kids_of(tree, nid)
+    let string tag ← kids_head_sym(tree, ks)
 
     if tag ≡ "primitive" and ks.length() ≽ 2 {
         let string p ← sexp.text(tree, ks[1])
@@ -90,14 +90,14 @@ fn classify_type_refusal(sexp.Tree tree, list<int> type_nodes, int ty_id) → st
 
     if nid ≺ 0 then return "type outside the scalar subset"
 
-    let string tag ← head_sym(tree, nid)
     let list<int> ks ← sexp.kids_of(tree, nid)
+    let string tag ← kids_head_sym(tree, ks)
 
     if tag ≡ "ref" and ks.length() ≽ 2 and sexp.text(tree, ks[1]) ≡ "copy" {
         return "copy marker"
     }
 
-    return describe_type_node(tree, nid)
+    return describe_type_parts(tree, tag, ks)
 }
 
 @ public
@@ -133,6 +133,16 @@ fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
     }
 
     return -1
+}
+
+# Head symbol of an already-materialized child list; shares `head_sym`'s
+# empty-list and non-symbol fallbacks so callers need only one `kids_of`.
+fn kids_head_sym(sexp.Tree tree, list<int> ks) → string {
+    if ks.length() ≡ 0 then return ""
+
+    if not sexp.is_symbol(tree, ks[0]) then return ""
+
+    return sexp.text(tree, ks[0])
 }
 
 @ public
@@ -216,9 +226,13 @@ fn describe_primitive(string name) → string {
 fn describe_type_node(sexp.Tree tree, int nid) → string {
     if nid ≺ 0 then return "type outside the scalar subset"
 
-    let string tag ← head_sym(tree, nid)
     let list<int> ks ← sexp.kids_of(tree, nid)
+    let string tag ← kids_head_sym(tree, ks)
 
+    return describe_type_parts(tree, tag, ks)
+}
+
+fn describe_type_parts(sexp.Tree tree, string tag, list<int> ks) → string {
     switch tag {
         case "primitive" {
             if ks.length() ≽ 2 then return describe_primitive(sexp.text(tree, ks[1]))
