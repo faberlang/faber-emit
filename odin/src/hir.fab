@@ -77,9 +77,9 @@ fn is_reduction_int_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bo
 
 # Returns `TY_INT`, `TY_TEXT`, or `0` when unsupported; the constants are
 # declared in this file. The scalar code lets emitter.fab select supported
-# operand handling. Classification and reduction eligibility are distinct:
-# strings classify but cannot be reduction accumulators, while bit-width
-# integers can be reduction-eligible without classifying here.
+# operand handling. See `is_i64_or_wide_int_width` for how width forms qualify
+# for reductions; this classifier accepts only primitive int/string and sized
+# i64 integer types.
 @ public
 fn classify_type_code(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
     let int nid ← resolve_alias_node(tree, type_nodes, ty_id)
