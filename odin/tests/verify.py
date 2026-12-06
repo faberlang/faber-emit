@@ -94,7 +94,7 @@ def main() -> int:
             json_lines = [line for line in err.splitlines() if line.strip().startswith("{")]
             assert json_lines, f"missing JSON refusal for {fab.name}: {err!r}"
             rec = json.loads(json_lines[-1])
-            assert rec["kind"] == "target_refusal", rec
+            assert rec["kind"] == "refusal", rec
             assert rec["shape"] == expected_rejects[fab.name], rec
             print(f"PASS reject fixture: {fab.name} -> {rec['shape']}")
 

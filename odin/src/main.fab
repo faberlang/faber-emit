@@ -57,7 +57,7 @@ main {
         }
         catch err {
             let _ ? ← err
-            protocol.write_refusal("io", "io", "odin_io_error", "io", "failed to read §"(path))
+            protocol.write_refusal("refusal", "io", "odin_io_error", "io", "failed to read §"(path))
             process.exit_process(66)
         }
     }
@@ -71,7 +71,7 @@ main {
         section ← emitter.select_section(document, "hir")
     }
     catch err {
-        protocol.write_refusal("section", "section", "odin_section_error", "section", err)
+        protocol.write_refusal("refusal", "section", "odin_section_error", "section", err)
         process.exit_process(65)
     }
 
@@ -81,14 +81,14 @@ main {
         tree ← sexp.parse(section)
     }
     catch err {
-        protocol.write_refusal("sexp_parse", "sexp", "odin_sexp_error", "sexp", sexp.describe(err))
+        protocol.write_refusal("refusal", "sexp", "odin_sexp_error", "sexp", sexp.describe(err))
         process.exit_process(65)
     }
 
     let list<int> root_kids ← sexp.kids_of(tree, tree.root)
 
     if root_kids.length() ≺ 2 or not sexp.is_symbol(tree, root_kids[0]) or sexp.text(tree, root_kids[0]) ≢ "artifact" {
-        protocol.write_refusal("schema", "schema", "odin_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
+        protocol.write_refusal("refusal", "schema", "odin_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
         process.exit_process(65)
     }
 
@@ -96,14 +96,14 @@ main {
     let int mod_id ← hir.find_child_by_tag(tree, tree.root, "module")
 
     if tt_id ≺ 0 or mod_id ≺ 0 {
-        protocol.write_refusal("schema", "schema", "odin_schema_error", "artifact", "missing type-table or module section in HIR artifact")
+        protocol.write_refusal("refusal", "schema", "odin_schema_error", "artifact", "missing type-table or module section in HIR artifact")
         process.exit_process(65)
     }
 
     let int types_list_id ← hir.find_child_by_tag(tree, tt_id, "types")
 
     if types_list_id ≺ 0 {
-        protocol.write_refusal("schema", "schema", "odin_schema_error", "type-table", "missing (types ...) list in type-table")
+        protocol.write_refusal("refusal", "schema", "odin_schema_error", "type-table", "missing (types ...) list in type-table")
         process.exit_process(65)
     }
 
@@ -119,7 +119,7 @@ main {
 
     if odin.has_err() {
         let string issue ← odin.err_category ≡ "not_yet" ✓ "odin_target_unsupported_not_yet" ✗ "odin_target_unsupported"
-        protocol.write_refusal("target_refusal", odin.err_category, issue, odin.err_shape, odin.err_msg)
+        protocol.write_refusal("refusal", odin.err_category, issue, odin.err_shape, odin.err_msg)
         process.exit_process(2)
     }
 
