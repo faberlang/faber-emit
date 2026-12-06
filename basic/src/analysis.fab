@@ -477,6 +477,7 @@ fn compute_foldable_temps(sexp.Tree htree, list<int> type_nodes, list<int> index
 
             # Check that `tkey` is read later in this block before any `needs` is written.
             mut bool ok ← false
+            mut bool clobbered ← false
 
             for range idx + 1 ‥ stmts.length() let j {
                 let int later ← stmts[j]
@@ -500,16 +501,18 @@ fn compute_foldable_temps(sexp.Tree htree, list<int> type_nodes, list<int> index
                     let string lbase ← place_base_slot(mtree, ldest)
 
                     if lbase ∈ needs {
+                        clobbered ← true
                         break
                     }
                 }
 
                 if mir.variant_tag(mtree, mir.field_val(mtree, later, "kind")) ≡ "Call" and "CALL_RESULT" ∈ needs {
+                    clobbered ← true
                     break
                 }
             }
 
-            if not ok {
+            if not ok and not clobbered {
                 mut list<string> tr ← []
                 collect_term_reads(mtree, term_id, mut tr)
 
