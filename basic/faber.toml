@@ -3,17 +3,18 @@ name = "faber-emit-basic"
 version = "0.1.0"
 edition = "balbus"
 
-[emitter]
-target = "basic"
-entry = "src/main.fab"
+# Emitter role metadata (enabled alongside `faber library install`):
+# [emitter]
+# target = "basic"
+# entry = "src/main.fab"
 
 [paths]
 source = "src"
+entry = "src/main.fab"
 
 [build]
 kind = "bin"
 target = "clif"
-targets = ["clif"]
 
 [locale]
 locale = "en"

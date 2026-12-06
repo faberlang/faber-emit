@@ -1,0 +1,2183 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# =============================================================================
+# faber-emit-odin — Pure-Faber Odin emitter plugin over `+++ sexp hir`.
+#
+# Consumes canonical S-expression HIR (`+++ sexp hir`) via `norma:sexp` and
+# `norma:emitter`, emitting compilable Odin (`package main`) with zero runtime
+# package dependencies — or structured JSON refusals on stderr.
+# =============================================================================
+
+import from "norma:console"
+import from "norma:emitter"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:sexp"
+
+const int TY_INT = 1
+const int TY_TEXT = 2
+
+const int REPR_I64 = 0
+const int REPR_EXACT = 1
+
+const i128 CAP_MIN = -9223372036854775808
+const i128 CAP_MAX = 18446744073709551615
+const i128 I64_MIN_VAL = -9223372036854775808
+const i128 I64_MAX_VAL = 9223372036854775807
+
+# =============================================================================
+# Exact-Integer Helpers (emitted inline only when needed)
+# =============================================================================
+
+fn exact_int_helpers() → string {
+    return «Faber_Exact_Int :: struct {
+    negative: bool,
+    magnitude: u64,
+}
+
+faber_exact_make :: proc(negative: bool, magnitude: u64) -> Faber_Exact_Int {
+    if negative && magnitude > 9223372036854775808 do panic("integer overflow")
+    return Faber_Exact_Int{negative && magnitude != 0, magnitude}
+}
+
+faber_exact_from_i64 :: proc(value: i64) -> Faber_Exact_Int {
+    if value < 0 {
+        return faber_exact_make(true, u64(-(value + 1)) + 1)
+    }
+    return faber_exact_make(false, u64(value))
+}
+
+faber_exact_to_i64 :: proc(value: Faber_Exact_Int) -> i64 {
+    if value.negative {
+        if value.magnitude > 9223372036854775808 do panic("integer overflow")
+        if value.magnitude == 9223372036854775808 do return -9223372036854775807 - 1
+        return -i64(value.magnitude)
+    }
+    if value.magnitude > 9223372036854775807 do panic("integer overflow")
+    return i64(value.magnitude)
+}
+
+faber_exact_neg :: proc(value: Faber_Exact_Int) -> Faber_Exact_Int {
+    if value.negative && value.magnitude > 9223372036854775808 do panic("integer overflow")
+    return faber_exact_make(!value.negative, value.magnitude)
+}
+
+faber_exact_add :: proc(a, b: Faber_Exact_Int) -> Faber_Exact_Int {
+    if (a.negative && a.magnitude > 9223372036854775808) || (b.negative && b.magnitude > 9223372036854775808) do panic("integer overflow")
+    if a.negative == b.negative {
+        if a.magnitude > 18446744073709551615 - b.magnitude do panic("integer overflow")
+        return faber_exact_make(a.negative, a.magnitude + b.magnitude)
+    }
+    if a.magnitude >= b.magnitude {
+        return faber_exact_make(a.negative, a.magnitude - b.magnitude)
+    }
+    return faber_exact_make(b.negative, b.magnitude - a.magnitude)
+}
+
+faber_exact_sub :: proc(a, b: Faber_Exact_Int) -> Faber_Exact_Int {
+    if (a.negative && a.magnitude > 9223372036854775808) || (b.negative && b.magnitude > 9223372036854775808) do panic("integer overflow")
+    if a.negative != b.negative {
+        if a.magnitude > 18446744073709551615 - b.magnitude do panic("integer overflow")
+        return faber_exact_make(a.negative, a.magnitude + b.magnitude)
+    }
+    if a.magnitude >= b.magnitude {
+        return faber_exact_make(a.negative, a.magnitude - b.magnitude)
+    }
+    return faber_exact_make(!a.negative, b.magnitude - a.magnitude)
+}
+
+faber_exact_mul :: proc(a, b: Faber_Exact_Int) -> Faber_Exact_Int {
+    if (a.negative && a.magnitude > 9223372036854775808) || (b.negative && b.magnitude > 9223372036854775808) do panic("integer overflow")
+    if b.magnitude != 0 && a.magnitude > 18446744073709551615 / b.magnitude do panic("integer overflow")
+    return faber_exact_make(a.negative != b.negative, a.magnitude * b.magnitude)
+}
+faber_exact_to_string :: proc(value: Faber_Exact_Int) -> string {
+    digits: [20]u8
+    count := 0
+    magnitude := value.magnitude
+    if magnitude == 0 {
+        digits[19] = 48
+        count = 1
+    } else {
+        for magnitude > 0 {
+            digits[19-count] = u8(48 + magnitude % 10)
+            magnitude /= 10
+            count += 1
+        }
+    }
+    offset := 0
+    if value.negative {
+        offset = 1
+    }
+    output := make([]u8, offset+count)
+    if value.negative {
+        output[0] = 45
+    }
+    for i in 0..<count {
+        output[offset+i] = digits[20-count+i]
+    }
+    return string(output)
+}
+
+»
+}
+
+# =============================================================================
+# Text, Hex, JSON & Identifier Helpers
+# =============================================================================
+
+fn hex_digit(int v) → string {
+    let string alphabet ← "0123456789abcdef"
+    return alphabet[v ‥ v + 1]
+}
+
+fn hex_pad(int value, int width) → string {
+    mut list<string> rev ← []
+    mut int cur ← value
+
+    for exclusive width {
+        rev.append(hex_digit(cur % 16))
+        cur ← cur / 16
+    }
+
+    mut list<string> out ← []
+
+    for exclusive width let i {
+        out.append(rev[width - 1 - i])
+    }
+
+    return out.join("")
+}
+
+fn parse_hex_digit(int byte) → int {
+    if byte ≽ 48 and byte ≼ 57 then return byte - 48
+
+    if byte ≽ 65 and byte ≼ 70 then return byte - 55
+
+    if byte ≽ 97 and byte ≼ 102 then return byte - 87
+
+    return -1
+}
+
+fn json_escape(string s) → string {
+    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return «"§"»(escaped)
+}
+
+# Decode a UTF-8 byte sequence into Unicode scalar code points.
+fn utf8_codepoints(string text) → list<int> {
+    let list<b8> raw ↤ text
+    let int n ← raw.length()
+    mut list<int> out ← []
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int b0 ← (raw[i] ↦ u8) ↦ int
+
+        if b0 ≺ 128 {
+            out.append(b0)
+            i ← i + 1
+        }
+        elif b0 ≺ 224 and i + 1 ≺ n {
+            let int b1 ← (raw[i + 1] ↦ u8) ↦ int
+            out.append((b0 - 192) * 64 + (b1 - 128))
+            i ← i + 2
+        }
+        elif b0 ≺ 240 and i + 2 ≺ n {
+            let int b1 ← (raw[i + 1] ↦ u8) ↦ int
+            let int b2 ← (raw[i + 2] ↦ u8) ↦ int
+            out.append((b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128))
+            i ← i + 3
+        }
+        elif i + 3 ≺ n {
+            let int b1 ← (raw[i + 1] ↦ u8) ↦ int
+            let int b2 ← (raw[i + 2] ↦ u8) ↦ int
+            let int b3 ← (raw[i + 3] ↦ u8) ↦ int
+            out.append((b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128))
+            i ← i + 4
+        }
+        else {
+            out.append(b0)
+            i ← i + 1
+        }
+    }
+
+    return out
+}
+
+fn ascii_char_str(int cp) → string {
+    let string printable ← " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+
+    if cp ≽ 32 and cp ≼ 126 {
+        let int idx ← cp - 32
+        return printable[idx ‥ idx + 1]
+    }
+
+    return ""
+}
+
+fn format_odin_scalar(int cp) → string {
+    if cp ≡ 34 then return «\\"»
+
+    if cp ≡ 92 then return "\\\\"
+
+    if cp ≡ 10 then return "\\n"
+
+    if cp ≡ 13 then return "\\r"
+
+    if cp ≡ 9 then return "\\t"
+
+    if cp ≽ 32 and cp ≼ 126 then return ascii_char_str(cp)
+
+    if cp ≺ 128 then return "\\x§"(hex_pad(cp, 2))
+
+    return "\\U§"(hex_pad(cp, 8))
+}
+
+# Unescape Faber string-literal text (`unescape_faber_text`) and format as an
+# Odin string literal with `\xNN` / `\UNNNNNNNN` escapes.
+fn odin_string_from_faber_raw(string raw) → string {
+    let list<int> cps ← utf8_codepoints(raw)
+    let int n ← cps.length()
+    mut list<string> parts ← [«"»]
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int cp ← cps[i]
+
+        if cp ≢ 92 {
+            parts.append(format_odin_scalar(cp))
+            i ← i + 1
+        }
+        else {
+            if i + 1 ≽ n {
+                parts.append("\\\\")
+                i ← i + 1
+            }
+            else {
+                let int next ← cps[i + 1]
+
+                if next ≡ 92 {
+                    parts.append("\\\\")
+                    i ← i + 2
+                }
+                elif next ≡ 34 {
+                    parts.append(«\\"»)
+                    i ← i + 2
+                }
+                elif next ≡ 39 {
+                    parts.append("'")
+                    i ← i + 2
+                }
+                elif next ≡ 187 {
+                    parts.append(format_odin_scalar(187))
+                    i ← i + 2
+                }
+                elif next ≡ 96 {
+                    parts.append("`")
+                    i ← i + 2
+                }
+                elif next ≡ 110 {
+                    parts.append("\\n")
+                    i ← i + 2
+                }
+                elif next ≡ 116 {
+                    parts.append("\\t")
+                    i ← i + 2
+                }
+                elif next ≡ 114 {
+                    parts.append("\\r")
+                    i ← i + 2
+                }
+                elif next ≡ 117 and i + 3 ≺ n and cps[i + 2] ≡ 123 {
+                    mut int j ← i + 3
+                    mut int acc ← 0
+                    mut int digits ← 0
+                    mut bool valid ← false
+
+                    for ∞ while j ≺ n and digits ≺ 6 {
+                        if cps[j] ≡ 125 {
+                            valid ← digits ≻ 0
+                            break
+                        }
+
+                        let int d ← parse_hex_digit(cps[j])
+
+                        if d ≺ 0 then break
+
+                        acc ← acc * 16 + d
+                        digits ← digits + 1
+                        j ← j + 1
+                    }
+
+                    if not valid and j ≺ n and cps[j] ≡ 125 and digits ≻ 0 {
+                        valid ← true
+                    }
+
+                    if valid and acc ≼ 1114111 and not (acc ≽ 55296 and acc ≼ 57343) {
+                        parts.append(format_odin_scalar(acc))
+                        i ← j + 1
+                    }
+                    else {
+                        parts.append("\\\\u")
+                        i ← i + 2
+                    }
+                }
+                else {
+                    parts.append("\\\\")
+                    parts.append(format_odin_scalar(next))
+                    i ← i + 2
+                }
+            }
+        }
+    }
+
+    parts.append(«"»)
+    return parts.join("")
+}
+
+fn is_ascii_ident_char(int cp) → bool {
+    return (cp ≽ 65 and cp ≼ 90) or (cp ≽ 97 and cp ≼ 122) or (cp ≽ 48 and cp ≼ 57) or cp ≡ 95
+}
+
+fn is_ascii_digit(int cp) → bool {
+    return cp ≽ 48 and cp ≼ 57
+}
+
+fn sanitize_ident(string raw, string fallback) → string {
+    let list<int> cps ← utf8_codepoints(raw)
+
+    if cps.length() ≡ 0 then return fallback
+
+    mut list<string> parts ← []
+
+    if is_ascii_digit(cps[0]) {
+        parts.append("_")
+    }
+
+    for from cps let cp {
+        if is_ascii_ident_char(cp) {
+            parts.append(ascii_char_str(cp))
+        }
+        else {
+            parts.append("_")
+        }
+    }
+
+    let string res ← parts.join("")
+
+    if res ≡ "" then return fallback
+
+    return res
+}
+
+fn parse_u64_i128(string text) → i128 ⇥ string {
+    let list<int> cps ← utf8_codepoints(text)
+
+    if cps.length() ≡ 0 then throw "empty integer"
+
+    mut i128 acc ← 0
+
+    for from cps let cp {
+        if cp ≺ 48 or cp ≻ 57 then throw "invalid integer: §"(text)
+
+        let i128 digit ↤ (cp - 48)
+        acc ← acc * 10 + digit
+    }
+
+    return acc
+}
+
+fn parse_int_nonneg(string text) → int ⇥ string {
+    let i128 v ← parse_u64_i128(text)
+    return v ↦ int ⊥ -1
+}
+
+fn in_exact_cap(i128 v) → bool {
+    return v ≽ CAP_MIN and v ≼ CAP_MAX
+}
+
+fn fits_i64(i128 v) → bool {
+    return v ≽ I64_MIN_VAL and v ≼ I64_MAX_VAL
+}
+
+# Faber integer `/` and `%` already use floor semantics.
+fn floor_div_i128(i128 a, i128 b) → i128 {
+    return a / b
+}
+
+fn floor_mod_i128(i128 a, i128 b) → i128 {
+    return a % b
+}
+
+# =============================================================================
+# Emitter Data Structures
+# =============================================================================
+
+class Local {
+    let string name
+    let int ty
+    let bool has_const
+    let i128 const_val
+}
+
+class Operand {
+    let string text
+    let int ty
+    let bool has_const
+    let i128 const_val
+    let int int_repr
+}
+
+class Axis {
+    let string binder
+    let string init
+    let string cond
+    let string advance
+    let string overflow
+}
+
+class OdinEmitter {
+    let sexp.Tree tree
+    let list<int> type_nodes
+    mut map<string, bool> taken = {}
+    mut map<string, Local> locals = {}
+    mut bool need_fmt = false
+    mut bool need_exact_int = false
+    mut string err_category = ""
+    mut string err_shape = ""
+    mut string err_msg = ""
+
+    fn has_err() → bool {
+        return self.err_msg ≢ ""
+    }
+
+    fn fail_unsupported(string construct) → string {
+        if self.err_msg ≡ "" {
+            self.err_category ← "unsupported"
+            self.err_shape ← construct
+            self.err_msg ← "unsupported on target odin: §"(construct)
+        }
+
+        return ""
+    }
+
+    fn fail_not_yet(string construct) → string {
+        if self.err_msg ≡ "" {
+            self.err_category ← "not_yet"
+            self.err_shape ← construct
+            self.err_msg ← "unsupported on target odin: §"(construct)
+        }
+
+        return ""
+    }
+
+    fn dummy_op() → Operand {
+        return Operand { text = "", ty = TY_INT, has_const = false, const_val = 0, int_repr = REPR_I64 }
+    }
+
+    fn claim(string raw) → string {
+        mut string base ← sanitize_ident(raw, "v")
+
+        if base.starts_with("faber_") {
+            base ← "v_§"(base)
+        }
+
+        mut string candidate ← base
+        mut int suffix ← 1
+
+        for ∞ while candidate ∈ self.taken {
+            candidate ← "§_§"(base, suffix)
+            suffix ← suffix + 1
+        }
+
+        self.taken[candidate] ← true
+        return candidate
+    }
+
+    fn head_sym(int id) → string {
+        if not sexp.is_list(self.tree, id) then return ""
+
+        let list<int> kids ← sexp.kids_of(self.tree, id)
+
+        if kids.length() ≡ 0 then return ""
+
+        if not sexp.is_symbol(self.tree, kids[0]) then return ""
+
+        return sexp.text(self.tree, kids[0])
+    }
+
+    fn kids(int id) → list<int> {
+        return sexp.kids_of(self.tree, id)
+    }
+
+    fn is_nil(int id) → bool {
+        return sexp.is_symbol(self.tree, id) and sexp.text(self.tree, id) ≡ "#nil"
+    }
+
+    fn is_true(int id) → bool {
+        if not sexp.is_symbol(self.tree, id) then return false
+
+        let string t ← sexp.text(self.tree, id)
+        return t ≡ "#true" or t ≡ "#t"
+    }
+
+    fn def_key(int id) → string {
+        let list<int> ks ← self.kids(id)
+
+        if ks.length() ≢ 3 then return ""
+
+        return "§:§"(sexp.text(self.tree, ks[1]), sexp.text(self.tree, ks[2]))
+    }
+
+    fn type_node(int ty_id) → int {
+        if ty_id ≺ 0 or ty_id ≽ self.type_nodes.length() then return -1
+
+        return self.type_nodes[ty_id]
+    }
+
+    fn describe_type_node(int nid) → string {
+        if nid ≺ 0 then return "type outside the scalar subset"
+
+        let string tag ← self.head_sym(nid)
+        let list<int> ks ← self.kids(nid)
+
+        if tag ≡ "primitive" and ks.length() ≽ 2 {
+            let string p ← sexp.text(self.tree, ks[1])
+
+            if p ≡ "float" then return "float type"
+
+            if p ≡ "bool" then return "boolean type"
+
+            if p ≡ "void" then return "value-less type"
+
+            return "type outside the scalar subset"
+        }
+
+        if tag ≡ "sized-numeric" and ks.length() ≽ 2 {
+            let string p ← sexp.text(self.tree, ks[1])
+
+            if p ≡ "float" then return "float type"
+
+            return "sized integer type"
+        }
+
+        if tag ≡ "modular-word" or tag ≡ "saturating-word" or tag ≡ "policy-float" {
+            return "wrapping, saturating, or policy numeric type"
+        }
+
+        if tag ≡ "array" or tag ≡ "bounded-array" or tag ≡ "ranged-array" then return "list type"
+
+        if tag ≡ "map" or tag ≡ "ledger" then return "map type"
+
+        if tag ≡ "set" then return "set type"
+
+        if tag ≡ "queue" or tag ≡ "bounded-queue" or tag ≡ "stack" or tag ≡ "bounded-stack" {
+            return "queue or stack type"
+        }
+
+        if tag ≡ "struct" then return "genus type"
+
+        if tag ≡ "enum" then return "enum type"
+
+        if tag ≡ "interface" then return "interface type"
+
+        if tag ≡ "option" then return "optional (nullable) type"
+
+        if tag ≡ "union" then return "union type"
+
+        if tag ≡ "tuple" then return "tuple type"
+
+        if tag ≡ "func" then return "function value type"
+
+        if tag ≡ "param" or tag ≡ "applied" then return "generic type"
+
+        return "type outside the scalar subset"
+    }
+
+    fn classify_type(int ty_id) → int {
+        let int nid ← self.type_node(ty_id)
+
+        if nid ≺ 0 {
+            let _ ? ← self.fail_not_yet("type outside the scalar subset")
+            return 0
+        }
+
+        let string tag ← self.head_sym(nid)
+        let list<int> ks ← self.kids(nid)
+
+        if tag ≡ "alias" and ks.length() ≽ 3 {
+            let int inner ← parse_int_nonneg(sexp.text(self.tree, ks[2])) ⊥ -1
+            return self.classify_type(inner)
+        }
+
+        if tag ≡ "ref" and ks.length() ≽ 2 and sexp.text(self.tree, ks[1]) ≡ "copy" {
+            let _ ? ← self.fail_not_yet("copy marker")
+            return 0
+        }
+
+        if tag ≡ "primitive" and ks.length() ≽ 2 {
+            let string p ← sexp.text(self.tree, ks[1])
+
+            if p ≡ "int" then return TY_INT
+
+            if p ≡ "string" then return TY_TEXT
+        }
+
+        if tag ≡ "sized-numeric" and ks.length() ≽ 3 {
+            let string p ← sexp.text(self.tree, ks[1])
+            let int w ← ks[2]
+
+            if p ≡ "int" and sexp.is_symbol(self.tree, w) and sexp.text(self.tree, w) ≡ "i64" {
+                return TY_INT
+            }
+        }
+
+        let _ ? ← self.fail_not_yet(self.describe_type_node(nid))
+        return 0
+    }
+
+    fn is_reduction_int_type(int ty_id) → bool {
+        let int nid ← self.type_node(ty_id)
+
+        if nid ≺ 0 then return false
+
+        let string tag ← self.head_sym(nid)
+        let list<int> ks ← self.kids(nid)
+
+        if tag ≡ "alias" and ks.length() ≽ 3 {
+            let int inner ← parse_int_nonneg(sexp.text(self.tree, ks[2])) ⊥ -1
+            return self.is_reduction_int_type(inner)
+        }
+
+        if tag ≡ "primitive" and ks.length() ≽ 2 and sexp.text(self.tree, ks[1]) ≡ "int" {
+            return true
+        }
+
+        if tag ≡ "sized-numeric" and ks.length() ≽ 3 and sexp.text(self.tree, ks[1]) ≡ "int" {
+            let int w ← ks[2]
+
+            if sexp.is_symbol(self.tree, w) and sexp.text(self.tree, w) ≡ "i64" then return true
+
+            let string wtag ← self.head_sym(w)
+
+            if wtag ≡ "signed-bits" or wtag ≡ "unsigned-bits" then return true
+        }
+
+        return false
+    }
+
+    fn odin_type_name(int ty) → string {
+        if ty ≡ TY_INT then return "i64"
+
+        return "string"
+    }
+
+    fn operand_int(i128 value) → Operand {
+        if not in_exact_cap(value) {
+            let _ ? ← self.fail_unsupported("integer constant beyond the 64-bit representation cap")
+            return self.dummy_op()
+        }
+
+        if fits_i64(value) {
+            return Operand { text = "§"(value), ty = TY_INT, has_const = true, const_val = value, int_repr = REPR_I64 }
+        }
+
+        self.need_exact_int ← true
+        let bool neg ← value ≺ 0
+        let i128 mag ← neg ✓ -value ✗ value
+        let string neg_str ← neg ✓ "true" ✗ "false"
+        return Operand {
+            text = "faber_exact_make(§, §)"(neg_str, mag),
+            ty = TY_INT,
+            has_const = true,
+            const_val = value,
+            int_repr = REPR_EXACT
+        }
+    }
+
+    fn widen_exact(Operand op) → Operand {
+        if op.int_repr ≡ REPR_I64 {
+            self.need_exact_int ← true
+            return Operand {
+                text = "faber_exact_from_i64(§)"(op.text),
+                ty = op.ty,
+                has_const = op.has_const,
+                const_val = op.const_val,
+                int_repr = REPR_EXACT
+            }
+        }
+
+        return op
+    }
+
+    fn narrow_i64(Operand op) → Operand {
+        if op.int_repr ≡ REPR_EXACT {
+            self.need_exact_int ← true
+            return Operand {
+                text = "faber_exact_to_i64(§)"(op.text),
+                ty = op.ty,
+                has_const = op.has_const,
+                const_val = op.const_val,
+                int_repr = REPR_I64
+            }
+        }
+
+        return op
+    }
+
+    fn materialize_exact(mut list<string> out, Operand op) → Operand {
+        if op.int_repr ≡ REPR_EXACT and not op.has_const {
+            let string name ← self.claim("r_exact_operand")
+            out.append("\t§: Faber_Exact_Int = §\n"(name, op.text))
+            return Operand {
+                text = name,
+                ty = op.ty,
+                has_const = false,
+                const_val = 0,
+                int_repr = REPR_EXACT
+            }
+        }
+
+        return op
+    }
+
+    fn binary_name(string op) → string {
+        switch op {
+            case "add" { return "addition" }
+            case "sub" { return "subtraction" }
+            case "mul" { return "multiplication" }
+            case "div" { return "division" }
+            case "mod" { return "remainder" }
+            case "true-div" { return "true division" }
+            case "dot" { return "tensor product operator" }
+            case "cross" { return "tensor product operator" }
+            case "tensor-product" { return "tensor product operator" }
+            case "hadamard" { return "tensor product operator" }
+            case "hadamard-div" { return "tensor product operator" }
+            case "eq" { return "equality" }
+            case "not-eq" { return "equality" }
+            case "strict-eq" { return "equality" }
+            case "strict-not-eq" { return "equality" }
+            case "approx-eq" { return "approximate equality" }
+            case "approx-not-eq" { return "approximate equality" }
+            case "fuzzy-eq" { return "approximate equality" }
+            case "fuzzy-not-eq" { return "approximate equality" }
+            case "lt" { return "comparison" }
+            case "gt" { return "comparison" }
+            case "lt-eq" { return "comparison" }
+            case "gt-eq" { return "comparison" }
+            case "and" { return "logical operator" }
+            case "or" { return "logical operator" }
+            case "coalesce" { return "null coalescing" }
+            case "bit-and" { return "bitwise operator" }
+            case "bit-or" { return "bitwise operator" }
+            case "bit-xor" { return "bitwise operator" }
+            case "shl" { return "shift operator" }
+            case "shr" { return "shift operator" }
+            case "is" { return "type test" }
+            case "is-not" { return "type test" }
+            case "in-range" { return "range membership" }
+            case "not-in-range" { return "range membership" }
+            case "between" { return "range membership" }
+            case "not-between" { return "range membership" }
+        }
+
+        return "binary expression"
+    }
+
+    fn construct_name(string tag) → string {
+        switch tag {
+            case "path" { return "path" }
+            case "literal" { return "literal" }
+            case "empty" { return "empty collection (vacua)" }
+            case "binary" { return "binary expression" }
+            case "unary" { return "unary expression" }
+            case "call" { return "call" }
+            case "method-call" { return "method call" }
+            case "field" { return "field access" }
+            case "index" { return "index access" }
+            case "block-expr" { return "block expression" }
+            case "if" { return "conditional" }
+            case "match" { return "discerne or switch" }
+            case "policy-dispatch" { return "compile-time policy dispatch" }
+            case "policy-test" { return "compile-time policy predicate" }
+            case "loop" { return "loop" }
+            case "while" { return "while loop" }
+            case "for" { return "iteration loop" }
+            case "for-lockstep" { return "lockstep iteration loop" }
+            case "for-range" { return "range-product iteration loop" }
+            case "reduction" { return "reduction" }
+            case "carried-reduction" { return "reducta_carry_target_unsupported" }
+            case "carried-reduce" { return "carried_reduce" }
+            case "scan" { return "scan" }
+            case "sort" { return "sort expression" }
+            case "range" { return "range value" }
+            case "assign" { return "assignment" }
+            case "array" { return "list literal" }
+            case "struct-literal" { return "genus literal" }
+            case "tuple" { return "tuple" }
+            case "output" { return "print as a value" }
+            case "format-call" { return "formatted text" }
+            case "read-line" { return "input read" }
+            case "compile-time" { return "compile-time evaluation" }
+            case "embed" { return "file embed" }
+            case "assert" { return "assertion" }
+            case "panic" { return "panic" }
+            case "throw" { return "error channel throw" }
+            case "handled" { return "error channel handler" }
+            case "trap" { return "error channel capture" }
+            case "call-default" { return "error channel call default" }
+            case "closure" { return "closure" }
+            case "legacy-suspend" { return "await" }
+            case "return-await" { return "await" }
+            case "await" { return "await" }
+            case "yield" { return "yield" }
+            case "conversion" { return "value conversion" }
+            case "widen" { return "integer widening" }
+            case "deref" { return "reference" }
+            case "type-check" { return "type test" }
+        }
+
+        return tag
+    }
+
+    # Scan the module subtree for `(family ...)` patterns before emission.
+    fn scan_family_pattern(int id) → bool {
+        if not sexp.is_list(self.tree, id) then return false
+
+        let list<int> ks ← self.kids(id)
+
+        if ks.length() ≻ 0 and sexp.is_symbol(self.tree, ks[0]) {
+            let string tag ← sexp.text(self.tree, ks[0])
+
+            if tag ≡ "family" then return true
+        }
+
+        for from ks let child {
+            if self.scan_family_pattern(child) then return true
+        }
+
+        return false
+    }
+
+    fn emit_literal(int lit_id) → Operand {
+        let string tag ← self.head_sym(lit_id)
+        let list<int> ks ← self.kids(lit_id)
+
+        switch tag {
+            case "int" {
+                let i128 val ← parse_u64_i128(sexp.text(self.tree, ks[1])) ⊥ 0
+                return self.operand_int(val)
+            }
+            case "string" {
+                let string raw ← sexp.text(self.tree, ks[1])
+                return Operand {
+                    text = odin_string_from_faber_raw(raw),
+                    ty = TY_TEXT,
+                    has_const = false,
+                    const_val = 0,
+                    int_repr = REPR_I64
+                }
+            }
+            case "big-int" {
+                let _ ? ← self.fail_not_yet("integer literal beyond u64")
+                return self.dummy_op()
+            }
+            case "infinity" {
+                let _ ? ← self.fail_not_yet("non-finite float literal")
+                return self.dummy_op()
+            }
+            case "nan" {
+                let _ ? ← self.fail_not_yet("non-finite float literal")
+                return self.dummy_op()
+            }
+            case "float" {
+                let _ ? ← self.fail_not_yet("float literal")
+                return self.dummy_op()
+            }
+            case "float-text" {
+                let _ ? ← self.fail_not_yet("float literal")
+                return self.dummy_op()
+            }
+            case "bool" {
+                let _ ? ← self.fail_not_yet("boolean literal")
+                return self.dummy_op()
+            }
+            case "ascii" {
+                let _ ? ← self.fail_not_yet("ascii text literal")
+                return self.dummy_op()
+            }
+            case "bytes" {
+                let _ ? ← self.fail_not_yet("byte-buffer literal")
+                return self.dummy_op()
+            }
+            case "json" {
+                let _ ? ← self.fail_not_yet("json literal")
+                return self.dummy_op()
+            }
+            case "regex" {
+                let _ ? ← self.fail_not_yet("regex literal")
+                return self.dummy_op()
+            }
+            case "nil" {
+                let _ ? ← self.fail_not_yet("null literal")
+                return self.dummy_op()
+            }
+        }
+
+        let _ ? ← self.fail_not_yet("literal")
+        return self.dummy_op()
+    }
+
+    fn emit_exact_binary(string op, Operand left, Operand right) → Operand {
+        mut string helper ← ""
+
+        if op ≡ "add" {
+            helper ← "faber_exact_add"
+        }
+        elif op ≡ "sub" {
+            helper ← "faber_exact_sub"
+        }
+        elif op ≡ "mul" {
+            helper ← "faber_exact_mul"
+        }
+        else {
+            let _ ? ← self.fail_not_yet(self.binary_name(op))
+            return self.dummy_op()
+        }
+
+        if left.ty ≢ TY_INT or right.ty ≢ TY_INT {
+            let _ ? ← self.fail_unsupported("conversion between value classes")
+            return self.dummy_op()
+        }
+
+        self.need_exact_int ← true
+        let Operand l ← self.widen_exact(left)
+        let Operand r ← self.widen_exact(right)
+        return Operand {
+            text = "§(§, §)"(helper, l.text, r.text),
+            ty = TY_INT,
+            has_const = false,
+            const_val = 0,
+            int_repr = REPR_EXACT
+        }
+    }
+
+    fn emit_binary(mut list<string> out, string op, int left_id, int right_id) → Operand {
+        let Operand l0 ← self.emit_expr(mut out, left_id)
+
+        if self.has_err() then return self.dummy_op()
+
+        let Operand l ← self.materialize_exact(mut out, l0)
+        let Operand r ← self.emit_expr(mut out, right_id)
+
+        if self.has_err() then return self.dummy_op()
+
+        if op ≢ "add" and op ≢ "sub" and op ≢ "mul" and op ≢ "div" and op ≢ "mod" {
+            let _ ? ← self.fail_not_yet(self.binary_name(op))
+            return self.dummy_op()
+        }
+
+        if not l.has_const or not r.has_const {
+            if l.int_repr ≡ REPR_EXACT or r.int_repr ≡ REPR_EXACT {
+                return self.emit_exact_binary(op, l, r)
+            }
+
+            let _ ? ← self.fail_not_yet("arithmetic on a variable or text (exact model pending)")
+            return self.dummy_op()
+        }
+
+        let i128 a ← l.const_val
+        let i128 b ← r.const_val
+
+        if b ≡ 0 {
+            if op ≡ "div" {
+                let _ ? ← self.fail_unsupported("integer division by zero")
+                return self.dummy_op()
+            }
+
+            if op ≡ "mod" {
+                let _ ? ← self.fail_unsupported("integer remainder by zero")
+                return self.dummy_op()
+            }
+        }
+
+        if not in_exact_cap(a) or not in_exact_cap(b) {
+            let _ ? ← self.fail_unsupported("integer constant beyond the 64-bit representation cap")
+            return self.dummy_op()
+        }
+
+        mut i128 result ← 0
+
+        if op ≡ "add" {
+            result ← a + b
+        }
+        elif op ≡ "sub" {
+            result ← a - b
+        }
+        elif op ≡ "mul" {
+            # Guard i128 overflow before multiplying two 64-bit values? Two values in
+            # [-2^63, 2^64-1] have product magnitude < 2^128, except (2^64-1)^2 < 2^128
+            # which exceeds i128::MAX (2^127-1). Check magnitude bound first!
+            let i128 abs_a ← a ≺ 0 ✓ -a ✗ a
+            let i128 abs_b ← b ≺ 0 ✓ -b ✗ b
+
+            if abs_b ≢ 0 and abs_a ≻ CAP_MAX / abs_b {
+                let _ ? ← self.fail_unsupported("integer constant beyond the 64-bit representation cap")
+                return self.dummy_op()
+            }
+
+            result ← a * b
+        }
+        elif op ≡ "div" {
+            result ← floor_div_i128(a, b)
+        }
+        else {
+            result ← floor_mod_i128(a, b)
+        }
+
+        return self.operand_int(result)
+    }
+
+    fn emit_exact_expr(mut list<string> out, int expr_id) → Operand {
+        let list<int> ek ← self.kids(expr_id)
+        let int kind_id ← ek[4]
+        let string tag ← self.head_sym(kind_id)
+        let list<int> kk ← self.kids(kind_id)
+
+        if tag ≡ "binary" {
+            let string op ← sexp.text(self.tree, kk[1])
+
+            if op ≡ "add" or op ≡ "sub" or op ≡ "mul" {
+                let Operand l0 ← self.emit_exact_expr(mut out, kk[2])
+
+                if self.has_err() then return self.dummy_op()
+
+                let Operand l ← self.materialize_exact(mut out, l0)
+                let Operand r ← self.emit_exact_expr(mut out, kk[3])
+
+                if self.has_err() then return self.dummy_op()
+
+                return self.emit_exact_binary(op, l, r)
+            }
+        }
+
+        if tag ≡ "unary" {
+            let string op ← sexp.text(self.tree, kk[1])
+
+            if op ≡ "neg" {
+                let Operand inner ← self.emit_exact_expr(mut out, kk[2])
+
+                if self.has_err() then return self.dummy_op()
+
+                self.need_exact_int ← true
+                let Operand widened ← self.widen_exact(inner)
+                return Operand {
+                    text = "faber_exact_neg(§)"(widened.text),
+                    ty = TY_INT,
+                    has_const = false,
+                    const_val = 0,
+                    int_repr = REPR_EXACT
+                }
+            }
+        }
+
+        if tag ≡ "reduction" {
+            return self.emit_reduction(mut out, expr_id)
+        }
+
+        let Operand value ← self.emit_expr(mut out, expr_id)
+
+        if self.has_err() then return self.dummy_op()
+
+        if value.ty ≢ TY_INT {
+            let _ ? ← self.fail_unsupported("conversion between value classes")
+            return self.dummy_op()
+        }
+
+        return self.widen_exact(value)
+    }
+
+    fn emit_int_operand(mut list<string> out, int expr_id) → Operand {
+        let Operand val ← self.emit_expr(mut out, expr_id)
+
+        if self.has_err() then return self.dummy_op()
+
+        if val.ty ≢ TY_INT {
+            let _ ? ← self.fail_unsupported("conversion between value classes")
+            return self.dummy_op()
+        }
+
+        return self.narrow_i64(val)
+    }
+
+    fn prepare_axis(mut list<string> out, int range_expr_id, int index, string binding_key, string binding_name, int binding_ty_id) → Axis {
+        let list<int> rk ← self.kids(range_expr_id)
+        let int kind_id ← rk[4]
+
+        if self.head_sym(kind_id) ≢ "range" {
+            let _ ? ← self.fail_not_yet("counted range walk over a source that is not a range")
+            return Axis { binder = "", init = "", cond = "", advance = "", overflow = "" }
+        }
+
+        mut int ty ← TY_INT
+
+        if binding_ty_id ≽ 0 {
+            ty ← self.classify_type(binding_ty_id)
+
+            if self.has_err() then return Axis { binder = "", init = "", cond = "", advance = "", overflow = "" }
+        }
+
+        if ty ≢ TY_INT {
+            let _ ? ← self.fail_unsupported("conversion between value classes")
+            return Axis { binder = "", init = "", cond = "", advance = "", overflow = "" }
+        }
+
+        let list<int> kk ← self.kids(kind_id)
+        let int start_expr ← kk[1]
+        let int end_expr ← kk[2]
+        let int step_expr ← kk[3]
+        let bool implied_start ← self.is_true(kk[4])
+        let bool inclusive ← sexp.text(self.tree, kk[5]) ≡ "inclusive"
+
+        mut string binder ← ""
+
+        if binding_name ≢ "" {
+            binder ← self.claim("l_§"(binding_name))
+        }
+        else {
+            binder ← self.claim("r§_value"(index))
+        }
+
+        mut string start_temp ← ""
+
+        if not implied_start {
+            let Operand sv ← self.emit_int_operand(mut out, start_expr)
+
+            if self.has_err() then return Axis { binder = "", init = "", cond = "", advance = "", overflow = "" }
+
+            start_temp ← self.claim("r§_start"(index))
+            out.append("\t§: i64 = §\n"(start_temp, sv.text))
+        }
+
+        let string end_temp ← self.claim("r§_end"(index))
+        let Operand ev ← self.emit_int_operand(mut out, end_expr)
+
+        if self.has_err() then return Axis { binder = "", init = "", cond = "", advance = "", overflow = "" }
+
+        out.append("\t§: i64 = §\n"(end_temp, ev.text))
+
+        mut string step_temp ← ""
+
+        if not self.is_nil(step_expr) {
+            let Operand stv ← self.emit_int_operand(mut out, step_expr)
+
+            if self.has_err() then return Axis { binder = "", init = "", cond = "", advance = "", overflow = "" }
+
+            step_temp ← self.claim("r§_step"(index))
+            out.append("\t§: i64 = §\n"(step_temp, stv.text))
+            out.append(«	if § <= 0 do panic("range step must be positive")»(step_temp) + "\n")
+        }
+
+        if binding_key ≢ "" {
+            self.locals[binding_key] ← Local { name = binder, ty = ty, has_const = false, const_val = 0 }
+        }
+
+        let string magnitude ← step_temp ≢ "" ✓ step_temp ✗ "1"
+
+        if not implied_start {
+            let string asc ← self.claim("r§_asc"(index))
+            out.append("\t§: bool = § <= §\n"(asc, start_temp, end_temp))
+            let string up ← inclusive ✓ "<=" ✗ "<"
+            let string down ← inclusive ✓ ">=" ✗ ">"
+            let string cond ← "(§ && § § §) || (!§ && § § §)"(asc, binder, up, end_temp, asc, binder, down, end_temp)
+            let string advance ← "§ += (§ if § else -§)"(binder, magnitude, asc, magnitude)
+            let string overflow ← "(§ && § > 9223372036854775807 - §) || (!§ && § < -9223372036854775807 - 1 + §)"(asc, binder, magnitude, asc, binder, magnitude)
+            return Axis { binder = binder, init = start_temp, cond = cond, advance = advance, overflow = overflow }
+        }
+
+        let string op ← inclusive ✓ "<=" ✗ "<"
+        let string cond ← "§ § §"(binder, op, end_temp)
+        let string advance ← "§ += §"(binder, magnitude)
+        let string overflow ← "§ > 9223372036854775807 - §"(binder, magnitude)
+        return Axis { binder = binder, init = "0", cond = cond, advance = advance, overflow = overflow }
+    }
+
+    fn emit_axis_nest(mut list<string> out, list<Axis> axes, string body_text) → void {
+        for from axes let axis {
+            out.append("\tfor §: i64 = §; §; § {\n"(axis.binder, axis.init, axis.cond, axis.advance))
+        }
+
+        for from axes let axis {
+            out.append("\t\t_ = §\n"(axis.binder))
+        }
+
+        if body_text ≢ "" {
+            let list<string> lines ← body_text.split("\n")
+
+            for from lines let line {
+                if line ≢ "" {
+                    out.append("\t§\n"(line))
+                }
+            }
+        }
+
+        let int count ← axes.length()
+
+        for exclusive count let i {
+            let Axis axis ← axes[count - 1 - i]
+            out.append("\t\tif § do break\n"(axis.overflow))
+            out.append("\t}\n")
+        }
+    }
+
+    fn emit_reduction(mut list<string> out, int expr_id) → Operand {
+        let list<int> ek ← self.kids(expr_id)
+        let int ty_node_id ← ek[3]
+        let int kind_id ← ek[4]
+        let list<int> kk ← self.kids(kind_id)
+
+        let string op ← self.head_sym(kk[1])
+        let int source_id ← kk[2]
+        let list<int> locksteps ← self.kids(kk[3])
+        let list<int> coords ← self.kids(kk[4])
+        let int group_id ← kk[6]
+        let bool filum ← self.is_true(kk[7])
+        let int binding_id ← kk[8]
+        let int filter_id ← kk[9]
+        let int body_id ← kk[10]
+        let int identity_id ← kk[11]
+
+        let bool op_ok ← op ≡ "sum" or op ≡ "product" or op ≡ "count"
+
+        if not op_ok or (op ≡ "count" and not self.is_nil(body_id)) or locksteps.length() ≻ 1 or coords.length() ≻ 1 or not self.is_nil(group_id) or filum or not self.is_nil(filter_id) or not self.is_nil(identity_id) {
+            let _ ? ← self.fail_not_yet("reduction")
+            return self.dummy_op()
+        }
+
+        let bool has_binding ← not self.is_nil(binding_id)
+        let bool has_body ← not self.is_nil(body_id)
+
+        if has_binding ≢ has_body {
+            let _ ? ← self.fail_unsupported("range reduction with incomplete body metadata")
+            return self.dummy_op()
+        }
+
+        mut string bkey ← ""
+        mut string bname ← ""
+
+        if has_binding {
+            let list<int> bk ← self.kids(binding_id)
+            bkey ← self.def_key(bk[1])
+            bname ← sexp.text(self.tree, bk[2])
+        }
+
+        let list<int> sk ← self.kids(source_id)
+
+        if self.head_sym(sk[4]) ≢ "range" {
+            let _ ? ← self.fail_not_yet("reduction over a non-range source")
+            return self.dummy_op()
+        }
+
+        if self.is_nil(ty_node_id) {
+            let _ ? ← self.fail_unsupported("conversion between value classes")
+            return self.dummy_op()
+        }
+
+        let int res_ty ← parse_int_nonneg(sexp.text(self.tree, ty_node_id)) ⊥ -1
+
+        if not self.is_reduction_int_type(res_ty) {
+            let _ ? ← self.fail_unsupported("conversion between value classes")
+            return self.dummy_op()
+        }
+
+        self.need_exact_int ← true
+        let map<string, Local> saved_locals ← copy self.locals
+        mut list<string> walk ← []
+        let Axis axis ← self.prepare_axis(mut walk, source_id, 0, bkey, bname, -1)
+
+        if self.has_err() {
+            self.locals ← saved_locals
+            return self.dummy_op()
+        }
+
+        let string acc ← self.claim("r_accumulator")
+        let string ident ← op ≡ "product" ✓ "1" ✗ "0"
+        walk.append("\t§: Faber_Exact_Int = faber_exact_from_i64(§)\n"(acc, ident))
+
+        mut list<string> body_parts ← []
+        mut string term_text ← ""
+
+        if has_body {
+            let list<int> blk_kids ← self.kids(body_id)
+            let list<int> stmts ← self.kids(blk_kids[1])
+            mut int returned ← -1
+
+            for range 1 ‥ stmts.length() let si {
+                let list<int> stk ← self.kids(stmts[si])
+                let int skind ← stk[3]
+                let string stag ← self.head_sym(skind)
+
+                if stag ≡ "return" {
+                    let list<int> rtk ← self.kids(skind)
+
+                    if not self.is_nil(rtk[1]) and returned ≺ 0 {
+                        returned ← rtk[1]
+                    }
+                    else {
+                        let _ ? ← self.fail_not_yet("reduction body other than one returned term")
+                        self.locals ← saved_locals
+                        return self.dummy_op()
+                    }
+                }
+                elif stag ≢ "pass" {
+                    let _ ? ← self.fail_not_yet("reduction body other than one returned term")
+                    self.locals ← saved_locals
+                    return self.dummy_op()
+                }
+            }
+
+            if returned ≺ 0 {
+                let _ ? ← self.fail_not_yet("reduction body without a returned term")
+                self.locals ← saved_locals
+                return self.dummy_op()
+            }
+
+            let Operand term ← self.emit_exact_expr(mut body_parts, returned)
+
+            if self.has_err() {
+                self.locals ← saved_locals
+                return self.dummy_op()
+            }
+
+            if term.ty ≢ TY_INT {
+                let _ ? ← self.fail_unsupported("conversion between value classes")
+                self.locals ← saved_locals
+                return self.dummy_op()
+            }
+
+            term_text ← term.text
+        }
+        elif op ≡ "count" {
+            term_text ← "faber_exact_from_i64(1)"
+        }
+        else {
+            term_text ← "faber_exact_from_i64(§)"(axis.binder)
+        }
+
+        let string combine ← op ≢ "product" ✓ "faber_exact_add" ✗ "faber_exact_mul"
+        body_parts.append("\t§ = §(§, §)\n"(acc, combine, acc, term_text))
+        self.emit_axis_nest(mut walk, [axis], body_parts.join(""))
+        self.locals ← saved_locals
+        out.append(walk.join(""))
+        return Operand { text = acc, ty = TY_INT, has_const = false, const_val = 0, int_repr = REPR_EXACT }
+    }
+
+    fn emit_expr(mut list<string> out, int expr_id) → Operand {
+        if self.has_err() then return self.dummy_op()
+
+        let list<int> ek ← self.kids(expr_id)
+        let int kind_id ← ek[4]
+        let string tag ← self.head_sym(kind_id)
+        let list<int> kk ← self.kids(kind_id)
+
+        switch tag {
+            case "path" {
+                let string key ← self.def_key(kk[1])
+
+                if key ∈ self.locals {
+                    let Local loc ← self.locals[key]
+                    return Operand {
+                        text = loc.name,
+                        ty = loc.ty,
+                        has_const = loc.has_const,
+                        const_val = loc.const_val,
+                        int_repr = REPR_I64
+                    }
+                }
+
+                let _ ? ← self.fail_not_yet("reference to a name that is not a local")
+                return self.dummy_op()
+            }
+            case "literal" {
+                return self.emit_literal(kk[1])
+            }
+            case "binary" {
+                let string op ← sexp.text(self.tree, kk[1])
+                return self.emit_binary(mut out, op, kk[2], kk[3])
+            }
+            case "unary" {
+                let string op ← sexp.text(self.tree, kk[1])
+                let Operand inner ← self.emit_expr(mut out, kk[2])
+
+                if self.has_err() then return self.dummy_op()
+
+                if op ≡ "neg" {
+                    if inner.has_const {
+                        return self.operand_int(-inner.const_val)
+                    }
+
+                    if inner.int_repr ≡ REPR_EXACT {
+                        self.need_exact_int ← true
+                        return Operand {
+                            text = "faber_exact_neg(§)"(inner.text),
+                            ty = TY_INT,
+                            has_const = false,
+                            const_val = 0,
+                            int_repr = REPR_EXACT
+                        }
+                    }
+
+                    let _ ? ← self.fail_not_yet("negation of a variable (exact model pending)")
+                    return self.dummy_op()
+                }
+
+                if op ≡ "not" {
+                    let _ ? ← self.fail_not_yet("logical not")
+                    return self.dummy_op()
+                }
+
+                let _ ? ← self.fail_not_yet("bitwise not")
+                return self.dummy_op()
+            }
+            case "reduction" {
+                return self.emit_reduction(mut out, expr_id)
+            }
+            case "conversion" {
+                let int src_id ← kk[1]
+                let int target_ty ← parse_int_nonneg(sexp.text(self.tree, kk[2])) ⊥ -1
+                let int recovery_id ← kk[4]
+                let int route_id ← kk[5]
+                let int implicit_id ← kk[6]
+
+                if self.is_nil(recovery_id) and self.is_nil(route_id) and not self.is_nil(implicit_id) {
+                    let int slot_class ← self.classify_type(target_ty)
+
+                    if self.has_err() then return self.dummy_op()
+
+                    let Operand val ← self.emit_expr(mut out, src_id)
+
+                    if self.has_err() then return self.dummy_op()
+
+                    if val.ty ≢ slot_class {
+                        let _ ? ← self.fail_unsupported("conversion between value classes")
+                        return self.dummy_op()
+                    }
+
+                    return val
+                }
+
+                let _ ? ← self.fail_not_yet("value conversion")
+                return self.dummy_op()
+            }
+        }
+
+        let _ ? ← self.fail_not_yet(self.construct_name(tag))
+        return self.dummy_op()
+    }
+
+    fn emit_print(mut list<string> out, string kind, int args_node_id) → void {
+        let string method ← (kind ≡ "print" or kind ≡ "write") ✓ "println" ✗ "eprintln"
+        let list<int> args ← self.kids(args_node_id)
+        let int arg_count ← args.length() - 1
+        mut list<string> parts ← []
+
+        for range 1 ‥ args.length() let i {
+            let int arg_id ← args[i]
+            let list<int> ak ← self.kids(arg_id)
+            let int ty_atom ← ak[3]
+
+            if not self.is_nil(ty_atom) {
+                let int tid ← parse_int_nonneg(sexp.text(self.tree, ty_atom)) ⊥ -1
+                let int tnode ← self.type_node(tid)
+
+                if tnode ≽ 0 {
+                    let string ttag ← self.head_sym(tnode)
+                    let list<int> tks ← self.kids(tnode)
+
+                    if ttag ≡ "primitive" and tks.length() ≽ 2 and sexp.text(self.tree, tks[1]) ≡ "bool" {
+                        let _ ? ← self.fail_not_yet("printing a boolean")
+                        return
+                    }
+
+                    if ttag ≡ "option" {
+                        let _ ? ← self.fail_not_yet("printing an absent option")
+                        return
+                    }
+
+                    if ttag ≡ "sized-numeric" and arg_count ≻ 1 {
+                        let _ ? ← self.fail_not_yet("print of a sized integer beside other values (the runner prints those on separate lines)")
+                        return
+                    }
+                }
+            }
+
+            mut list<string> prelude ← []
+            let Operand val ← self.emit_expr(mut prelude, arg_id)
+
+            if self.has_err() then return
+
+            let string prelude_text ← prelude.join("")
+
+            if prelude_text ≢ "" {
+                for exclusive parts.length() let pi {
+                    let string temp ← self.claim("print_arg")
+                    out.append("\t§ := §\n"(temp, parts[pi]))
+                    parts[pi] ← temp
+                }
+
+                out.append(prelude_text)
+            }
+
+            if val.int_repr ≡ REPR_EXACT {
+                self.need_exact_int ← true
+                parts.append("faber_exact_to_string(§)"(val.text))
+            }
+            else {
+                parts.append(val.text)
+            }
+        }
+
+        self.need_fmt ← true
+        out.append("\tfmt.§(§)\n"(method, parts.join(", ")))
+    }
+
+    fn emit_lockstep(mut list<string> out, int kind_id) → void {
+        let list<int> kk ← self.kids(kind_id)
+        let list<int> sources ← self.kids(kk[1])
+        let list<int> coords ← self.kids(kk[2])
+        let list<int> bindings ← self.kids(kk[3])
+        let int guard_id ← kk[5]
+        let int filter_id ← kk[6]
+        let int body_id ← kk[7]
+        let bool mutable ← self.is_true(kk[8])
+
+        if mutable {
+            let _ ? ← self.fail_not_yet("mutable lockstep iteration")
+            return
+        }
+
+        if not self.is_nil(guard_id) or not self.is_nil(filter_id) {
+            let _ ? ← self.fail_not_yet("conditional")
+            return
+        }
+
+        let int n_sources ← sources.length() - 1
+        let int n_bindings ← bindings.length() - 1
+        let int n_coords ← coords.length() - 1
+
+        if n_sources ≺ 2 or n_sources ≢ n_bindings {
+            let _ ? ← self.fail_unsupported("lockstep iteration without at least two sources, one per binder")
+            return
+        }
+
+        if n_coords ≻ 1 {
+            let _ ? ← self.fail_unsupported("lockstep iteration with several coordinates")
+            return
+        }
+
+        let map<string, Local> saved_locals ← copy self.locals
+        mut list<Axis> axes ← []
+
+        for exclusive n_sources let idx {
+            let list<int> bk ← self.kids(bindings[idx + 1])
+            let string bkey ← self.def_key(bk[1])
+            let string bname ← sexp.text(self.tree, bk[2])
+            let Axis axis ← self.prepare_axis(mut out, sources[idx + 1], idx, bkey, bname, -1)
+
+            if self.has_err() {
+                self.locals ← saved_locals
+                return
+            }
+
+            axes.append(axis)
+        }
+
+        mut string coord_name ← ""
+
+        if n_coords ≡ 1 {
+            let list<int> ck ← self.kids(coords[1])
+            let string ckey ← self.def_key(ck[1])
+            let string craw ← sexp.text(self.tree, ck[2])
+            coord_name ← self.claim("l_§"(craw))
+            self.locals[ckey] ← Local { name = coord_name, ty = TY_INT, has_const = false, const_val = 0 }
+        }
+
+        mut list<string> body_parts ← []
+        self.emit_block(mut body_parts, body_id)
+
+        if self.has_err() {
+            self.locals ← saved_locals
+            return
+        }
+
+        for from axes let axis {
+            out.append("\t§: i64 = §\n"(axis.binder, axis.init))
+        }
+
+        if coord_name ≢ "" {
+            out.append("\t§: i64 = 0\n"(coord_name))
+        }
+
+        mut list<string> conds ← []
+
+        for from axes let axis {
+            conds.append("(§)"(axis.cond))
+        }
+
+        out.append("\tfor § {\n"(conds.join(" && ")))
+
+        for from axes let axis {
+            out.append("\t\t_ = §\n"(axis.binder))
+        }
+
+        if coord_name ≢ "" {
+            out.append("\t\t_ = §\n"(coord_name))
+        }
+
+        let string body_text ← body_parts.join("")
+
+        if body_text ≢ "" {
+            let list<string> lines ← body_text.split("\n")
+
+            for from lines let line {
+                if line ≢ "" {
+                    out.append("\t§\n"(line))
+                }
+            }
+        }
+
+        for from axes let axis {
+            out.append("\t\tif § do break\n"(axis.overflow))
+        }
+
+        for from axes let axis {
+            out.append("\t\t§\n"(axis.advance))
+        }
+
+        if coord_name ≢ "" {
+            out.append("\t\t§ += 1\n"(coord_name))
+        }
+
+        out.append("\t}\n")
+        self.locals ← saved_locals
+    }
+
+    fn emit_expr_stmt(mut list<string> out, int expr_id) → void {
+        let list<int> ek ← self.kids(expr_id)
+        let int kind_id ← ek[4]
+        let string tag ← self.head_sym(kind_id)
+        let list<int> kk ← self.kids(kind_id)
+
+        if tag ≡ "output" {
+            self.emit_print(mut out, sexp.text(self.tree, kk[1]), kk[2])
+            return
+        }
+
+        if tag ≡ "for" {
+            let string mode ← sexp.text(self.tree, kk[1])
+            let list<int> coords ← self.kids(kk[2])
+            let int filum_id ← kk[3]
+            let string bkey ← self.def_key(kk[4])
+            let string bname ← sexp.text(self.tree, kk[5])
+            let int bty_atom ← kk[6]
+            let int iter_id ← kk[7]
+            let int guard_id ← kk[9]
+            let int filter_id ← kk[10]
+            let int body_id ← kk[11]
+            let bool mutable ← self.is_true(kk[12])
+            let list<int> iter_kids ← self.kids(iter_id)
+            let bool is_range_iter ← self.head_sym(iter_kids[4]) ≡ "range"
+
+            if mode ≡ "range" and self.is_nil(filum_id) and coords.length() ≡ 1 and not mutable and is_range_iter {
+                if not self.is_nil(guard_id) or not self.is_nil(filter_id) {
+                    let _ ? ← self.fail_not_yet("conditional")
+                    return
+                }
+
+                let int bty ← self.is_nil(bty_atom) ✓ -1 ✗ (parse_int_nonneg(sexp.text(self.tree, bty_atom)) ⊥ -1)
+                let map<string, Local> saved_locals ← copy self.locals
+                let Axis axis ← self.prepare_axis(mut out, iter_id, 0, bkey, bname, bty)
+
+                if self.has_err() {
+                    self.locals ← saved_locals
+                    return
+                }
+
+                mut list<string> body_parts ← []
+                self.emit_block(mut body_parts, body_id)
+
+                if self.has_err() {
+                    self.locals ← saved_locals
+                    return
+                }
+
+                self.emit_axis_nest(mut out, [axis], body_parts.join(""))
+                self.locals ← saved_locals
+                return
+            }
+
+            let _ ? ← self.fail_not_yet("iteration loop")
+            return
+        }
+
+        if tag ≡ "for-range" {
+            let list<int> ranges ← self.kids(kk[1])
+            let list<int> bindings ← self.kids(kk[2])
+            let int body_id ← kk[3]
+            let int n_ranges ← ranges.length() - 1
+            let int n_bindings ← bindings.length() - 1
+
+            if n_ranges ≢ n_bindings {
+                let _ ? ← self.fail_unsupported("range-product iteration with mismatched binders")
+                return
+            }
+
+            let map<string, Local> saved_locals ← copy self.locals
+            mut list<Axis> axes ← []
+
+            for exclusive n_ranges let idx {
+                let list<int> bk ← self.kids(bindings[idx + 1])
+                let string bkey ← self.def_key(bk[1])
+                let string bname ← sexp.text(self.tree, bk[2])
+                let Axis axis ← self.prepare_axis(mut out, ranges[idx + 1], idx, bkey, bname, -1)
+
+                if self.has_err() {
+                    self.locals ← saved_locals
+                    return
+                }
+
+                axes.append(axis)
+            }
+
+            mut list<string> body_parts ← []
+            self.emit_block(mut body_parts, body_id)
+
+            if self.has_err() {
+                self.locals ← saved_locals
+                return
+            }
+
+            self.emit_axis_nest(mut out, axes, body_parts.join(""))
+            self.locals ← saved_locals
+            return
+        }
+
+        if tag ≡ "for-lockstep" {
+            self.emit_lockstep(mut out, kind_id)
+            return
+        }
+
+        let _ ? ← self.fail_not_yet(self.construct_name(tag))
+    }
+
+    fn emit_local(mut list<string> out, int local_id) → void {
+        let list<int> lk ← self.kids(local_id)
+        let string def_k ← self.def_key(lk[1])
+        let string raw_name ← sexp.text(self.tree, lk[2])
+        let int ty_atom ← lk[3]
+        let int init_id ← lk[4]
+        let bool mutable ← self.is_true(lk[5])
+        let bool is_await ← self.is_true(lk[6])
+        let bool runtime_provided ← self.is_true(lk[7])
+        let int await_store ← lk[8]
+
+        if is_await or runtime_provided or not self.is_nil(await_store) {
+            let _ ? ← self.fail_not_yet("await or runtime-provided binding")
+            return
+        }
+
+        mut int ty_id ← -1
+
+        if not self.is_nil(ty_atom) {
+            ty_id ← parse_int_nonneg(sexp.text(self.tree, ty_atom)) ⊥ -1
+        }
+        elif not self.is_nil(init_id) {
+            let list<int> ik ← self.kids(init_id)
+
+            if not self.is_nil(ik[3]) {
+                ty_id ← parse_int_nonneg(sexp.text(self.tree, ik[3])) ⊥ -1
+            }
+        }
+
+        if ty_id ≺ 0 {
+            let _ ? ← self.fail_unsupported("local without a resolved type")
+            return
+        }
+
+        let int class_ty ← self.classify_type(ty_id)
+
+        if self.has_err() then return
+
+        if self.is_nil(init_id) {
+            let _ ? ← self.fail_not_yet("local without an initializer")
+            return
+        }
+
+        let Operand val0 ← self.emit_expr(mut out, init_id)
+
+        if self.has_err() then return
+
+        if val0.ty ≢ class_ty {
+            let _ ? ← self.fail_unsupported("conversion between value classes")
+            return
+        }
+
+        let Operand val ← class_ty ≡ TY_INT ✓ self.narrow_i64(val0) ✗ val0
+        let string name ← self.claim("l_§"(raw_name))
+        out.append("\t§: § = §\n"(name, self.odin_type_name(class_ty), val.text))
+        let bool keep_const ← not mutable and val.has_const
+        self.locals[def_k] ← Local {
+            name = name,
+            ty = class_ty,
+            has_const = keep_const,
+            const_val = keep_const ✓ val.const_val ✗ 0
+        }
+    }
+
+    fn emit_stmt(mut list<string> out, int stmt_id) → void {
+        if self.has_err() then return
+
+        let list<int> sk ← self.kids(stmt_id)
+        let int kind_id ← sk[3]
+        let string tag ← self.head_sym(kind_id)
+        let list<int> kk ← self.kids(kind_id)
+
+        switch tag {
+            case "local-statement" {
+                self.emit_local(mut out, kk[1])
+                return
+            }
+            case "expr" {
+                self.emit_expr_stmt(mut out, kk[1])
+                return
+            }
+            case "return" {
+                if self.is_nil(kk[1]) {
+                    out.append("\treturn\n")
+                    return
+                }
+
+                let _ ? ← self.fail_not_yet("return with a value")
+                return
+            }
+            case "return-thread" {
+                let _ ? ← self.fail_not_yet("return_thread_lowering_pending")
+                return
+            }
+            case "reduce-next" {
+                let _ ? ← self.fail_not_yet("carried_reduce_target_unsupported")
+                return
+            }
+            case "reduce-stop" {
+                let _ ? ← self.fail_not_yet("carried_reduce_target_unsupported")
+                return
+            }
+            case "unsupported-reduce-stop" {
+                let _ ? ← self.fail_not_yet("carried_reduce_target_unsupported")
+                return
+            }
+            case "break" {
+                let _ ? ← self.fail_not_yet("loop break")
+                return
+            }
+            case "continue" {
+                let _ ? ← self.fail_not_yet("loop continue")
+                return
+            }
+            case "pass" {
+                return
+            }
+            case "inc-dec" {
+                let _ ? ← self.fail_not_yet("increment or decrement")
+                return
+            }
+            case "guard" {
+                let _ ? ← self.fail_not_yet("custodi guard section")
+                return
+            }
+        }
+
+        let _ ? ← self.fail_not_yet(tag)
+    }
+
+    fn emit_block(mut list<string> out, int block_id) → void {
+        let list<int> bk ← self.kids(block_id)
+        let list<int> stmts ← self.kids(bk[1])
+        let int tail_expr ← bk[2]
+        let int breakable ← bk[5]
+
+        if not self.is_nil(tail_expr) {
+            let _ ? ← self.fail_not_yet("block value expression")
+            return
+        }
+
+        if not self.is_nil(breakable) {
+            let _ ? ← self.fail_not_yet("breakable fac block")
+            return
+        }
+
+        for range 1 ‥ stmts.length() let i {
+            self.emit_stmt(mut out, stmts[i])
+
+            if self.has_err() then return
+        }
+    }
+
+    fn check_items(int items_id) → void {
+        let list<int> ks ← self.kids(items_id)
+
+        if ks.length() ≼ 1 then return
+
+        let list<int> item_kids ← self.kids(ks[1])
+        let list<int> ann ← self.kids(item_kids[3])
+
+        if ann.length() ≻ 1 {
+            let _ ? ← self.fail_not_yet("annotation")
+            return
+        }
+
+        let string ktag ← self.head_sym(item_kids[4])
+
+        switch ktag {
+            case "function" { let _ ? ← self.fail_not_yet("function declaration") }
+            case "constant" { let _ ? ← self.fail_not_yet("module constant") }
+            case "struct" { let _ ? ← self.fail_not_yet("genus declaration") }
+            case "enum" { let _ ? ← self.fail_not_yet("enum declaration") }
+            case "interface" { let _ ? ← self.fail_not_yet("interface declaration") }
+            case "type-alias" { let _ ? ← self.fail_not_yet("type alias") }
+            case "schema" { let _ ? ← self.fail_not_yet("schema declaration") }
+            case "import" { let _ ? ← self.fail_not_yet("import (library modules)") }
+            default { let _ ? ← self.fail_not_yet(ktag) }
+        }
+    }
+
+    fn emit_module(int mod_id) → string {
+        if self.scan_family_pattern(mod_id) {
+            let _ ? ← self.fail_not_yet("family pattern")
+            return ""
+        }
+
+        let list<int> mk ← self.kids(mod_id)
+        let int items_id ← mk[1]
+        let int entry_id ← mk[2]
+        let list<int> entry_ann ← self.kids(mk[3])
+        let int entry_args ← mk[4]
+        let bool entry_async ← self.is_true(mk[5])
+
+        if not self.is_nil(entry_args) or entry_async or entry_ann.length() ≻ 1 {
+            let _ ? ← self.fail_not_yet("entry with arguments, async, or annotations")
+            return ""
+        }
+
+        self.check_items(items_id)
+
+        if self.has_err() then return ""
+
+        mut list<string> body ← []
+
+        if not self.is_nil(entry_id) {
+            self.emit_block(mut body, entry_id)
+
+            if self.has_err() then return ""
+        }
+
+        let emitter.CodeWriter cw ← emitter.CodeWriter {}
+        cw.write_raw("package main\n\n")
+
+        if self.need_fmt {
+            cw.write_raw(«import "core:fmt"» + "\n\n")
+        }
+
+        if self.need_exact_int {
+            cw.write_raw(exact_int_helpers())
+        }
+
+        cw.write_raw("main :: proc() {\n")
+        cw.write_raw(body.join(""))
+        cw.write_raw("}\n")
+        return cw.finish()
+    }
+}
+
+# =============================================================================
+# Artifact Extraction & Entrypoint
+# =============================================================================
+
+fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
+    let list<int> ks ← sexp.kids_of(tree, parent_id)
+
+    for range 1 ‥ ks.length() let i {
+        let int cid ← ks[i]
+
+        if sexp.is_list(tree, cid) {
+            let list<int> cks ← sexp.kids_of(tree, cid)
+
+            if cks.length() ≻ 0 and sexp.is_symbol(tree, cks[0]) and sexp.text(tree, cks[0]) ≡ tag {
+                return cid
+            }
+        }
+    }
+
+    return -1
+}
+
+fn capabilities_json() → string {
+    return «{
+  "protocol_version": 1,
+  "target": "odin",
+  "description": "Pure-Faber Odin emitter plugin consuming +++ sexp hir",
+  "output_extension": "odin",
+  "supports_package": false,
+  "supports_build": false,
+  "supports_run": false,
+  "input_tiers": ["hir"]
+}»
+}
+
+fn read_all_stdin() → string {
+    mut list<string> lines ← []
+
+    for ∞ {
+        let string ∪ none next ← console.read_line()
+
+        if next is none then break
+
+        let string line ↤ next
+        lines.append(line + "\n")
+    }
+
+    return lines.join("")
+}
+
+fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
+    let string line ← «{"kind":§,"category":§,"issue":§,"target":"odin","shape":§,"message":§}»(
+        json_escape(kind),
+        json_escape(category),
+        json_escape(issue),
+        json_escape(shape),
+        json_escape(message)
+    )
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≺ 1 {
+        console.warn_line("usage: faber-emit-odin <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+        do {
+            console.write_line(capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(0)
+    }
+
+    if cmd ≢ "emit" {
+        console.warn_line("usage: faber-emit-odin <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    mut string document ← ""
+
+    if args.length() ≽ 2 and args[1] ≢ "-" {
+        let string path ← args[1]
+
+        do {
+            document ← fs.read_file<string>(path)
+        }
+        catch err {
+            let _ ? ← err
+            write_refusal("io", "io", "odin_io_error", "io", "failed to read §"(path))
+            process.exit_process(66)
+        }
+    }
+    else {
+        document ← read_all_stdin()
+    }
+
+    mut string section ← ""
+
+    do {
+        section ← emitter.select_section(document, "hir")
+    }
+    catch err {
+        write_refusal("section", "section", "odin_section_error", "section", err)
+        process.exit_process(65)
+    }
+
+    mut sexp.Tree tree ← sexp.Tree { nodes = [], kids = [], root = 0 }
+
+    do {
+        tree ← sexp.parse(section)
+    }
+    catch err {
+        write_refusal("sexp_parse", "sexp", "odin_sexp_error", "sexp", sexp.describe(err))
+        process.exit_process(65)
+    }
+
+    let list<int> root_kids ← sexp.kids_of(tree, tree.root)
+
+    if root_kids.length() ≺ 2 or not sexp.is_symbol(tree, root_kids[0]) or sexp.text(tree, root_kids[0]) ≢ "artifact" {
+        write_refusal("schema", "schema", "odin_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
+        process.exit_process(65)
+    }
+
+    let int tt_id ← find_child_by_tag(tree, tree.root, "type-table")
+    let int mod_id ← find_child_by_tag(tree, tree.root, "module")
+
+    if tt_id ≺ 0 or mod_id ≺ 0 {
+        write_refusal("schema", "schema", "odin_schema_error", "artifact", "missing type-table or module section in HIR artifact")
+        process.exit_process(65)
+    }
+
+    let int types_list_id ← find_child_by_tag(tree, tt_id, "types")
+
+    if types_list_id ≺ 0 {
+        write_refusal("schema", "schema", "odin_schema_error", "type-table", "missing (types ...) list in type-table")
+        process.exit_process(65)
+    }
+
+    let list<int> raw_type_kids ← sexp.kids_of(tree, types_list_id)
+    mut list<int> type_nodes ← []
+
+    for range 1 ‥ raw_type_kids.length() let ti {
+        type_nodes.append(raw_type_kids[ti])
+    }
+
+    mut OdinEmitter odin ← OdinEmitter { tree = tree, type_nodes = type_nodes }
+    let string code ← odin.emit_module(mod_id)
+
+    if odin.has_err() {
+        let string issue ← odin.err_category ≡ "not_yet" ✓ "odin_target_unsupported_not_yet" ✗ "odin_target_unsupported"
+        write_refusal("target_refusal", odin.err_category, issue, odin.err_shape, odin.err_msg)
+        process.exit_process(2)
+    }
+
+    do {
+        console.write_partial(code)
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+}

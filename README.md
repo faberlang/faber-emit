@@ -10,7 +10,7 @@ Each workspace member lives at top-level `<target>/` with its own `faber.toml`:
 
 | Directory | Binary | IR Tier | Status |
 | --- | --- | --- | --- |
-| `odin/` | `faber-emit-odin` | `+++ sexp hir` | Scaffolded |
+| `odin/` | `faber-emit-odin` | `+++ sexp hir` | Implemented |
 | `basic/` | `faber-emit-basic` | `+++ sexp mir` | Scaffolded |
 
 Planned Wave-1 members:
