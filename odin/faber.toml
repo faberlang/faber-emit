@@ -1,0 +1,19 @@
+[package]
+name = "faber-emit-odin"
+version = "0.1.0"
+edition = "balbus"
+
+[emitter]
+target = "odin"
+entry = "src/main.fab"
+
+[paths]
+source = "src"
+
+[build]
+kind = "bin"
+target = "clif"
+targets = ["clif"]
+
+[locale]
+locale = "en"

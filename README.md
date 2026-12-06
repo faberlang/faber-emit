@@ -1,0 +1,35 @@
+# `faber-emit`
+
+Official pure-Faber external emitter plugins (`faber-emit-<target>`) for the [Faber](https://github.com/faberlang/faber) compiler.
+
+Each top-level `<target>/` directory is a standalone pure-Faber package that consumes versioned `+++ sexp hir` or `+++ sexp mir` documents via `norma:sexp` and `norma:emitter` — zero Rust crates, instant iteration via `fsh`, and native compilation via `faber build --target clif`.
+
+## Layout
+
+Each workspace member lives at top-level `<target>/` with its own `faber.toml`:
+
+| Directory | Binary | IR Tier | Status |
+| --- | --- | --- | --- |
+| `odin/` | `faber-emit-odin` | `+++ sexp hir` | Scaffolded |
+| `basic/` | `faber-emit-basic` | `+++ sexp mir` | Scaffolded |
+
+Planned Wave-1 members:
+- **HIR (`+++ sexp hir`):** `odin/`, `cobol/`, `pascal/`, `haskell/`, `fortran/`
+- **MIR (`+++ sexp mir`):** `basic/`, `evm/`, `wgsl/`
+
+## Installing
+
+Once `faber library install` is available:
+
+```bash
+# Official shorthand (resolves faberlang/faber-emit/<target>)
+faber library install odin
+faber library install basic
+
+# Explicit workspace member spec
+faber library install faberlang/faber-emit/odin
+```
+
+## License
+
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
