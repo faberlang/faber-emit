@@ -2,7 +2,66 @@
 locale = "en"
 
 +++ faber
-# Odin codegen emitter over canonical `+++ sexp hir`.
+# `+++ toml` begins the file's TOML header; `locale = "en"` selects English
+# for its human-facing text. `+++ faber` ends that header and begins Faber code.
+# Odin code generation translates the canonical HIR artifact (an S-expression
+# node tree) into a small Odin program. `hir.fab` names and classifies nodes,
+# `exact.fab` supplies integer and range-axis operations, and `text.fab`
+# sanitizes names and quotes strings; `main.fab` connects this emitter to the
+# command-line pipeline. This file deliberately supports only a subset: an
+# unsupported construct or not-yet-lowered construct records a refusal, rather
+# than silently generating a partial translation.
+#
+# The first refusal wins: category, construct shape, and message are retained
+# while later emission stops. `taken` makes sanitized local and temporary names
+# unique (including names reserved with the `faber_` prefix). `locals` maps HIR
+# definition keys to generated names and integer metadata. Nested walks and
+# reduction bodies save and restore this map so binders do not escape scope.
+# `need_fmt` and `need_exact_int` record which imports/helpers module assembly
+# must include; `err_*` is the single refusal state.
+#
+# Syntax guideposts in this file: declarations put the type before the name,
+# `let` is immutable and `mut` mutable; `=` initializes fields while `←`
+# reassigns. `→` introduces a result type, and comparisons include `≡` and
+# `≢`. `∈` tests membership; `_ ? ←` deliberately discards a fallible result
+# while preserving its first refusal. `✓`/`✗` select conditional alternatives,
+# `§` interpolates generated text, `for ∞` retries name suffixes, `for range`
+# walks an integer range, and half-open `‥` denotes a loop interval. In Faber,
+# `for from` starts a walk from a supplied starting value, advancing by its
+# step; this emitter accepts counted `for range` HIR axes, not `for from` walks.
+# `copy` snapshots locals for restoration.
+#
+# State and refusal helpers come first, followed by HIR expression dispatch,
+# counted range/reduction preparation, statement and loop dispatch, then module
+# assembly. Expression dispatch supports paths to locals, integer and string
+# literals, selected unary/binary operations, implicit same-class conversions,
+# and reductions. Other literal kinds and operators refuse explicitly. Integer
+# constants are represented exactly up to the configured 64-bit cap: fitting
+# values stay i64, wider in-cap values use the exact-integer helper type. Constant
+# arithmetic folds through `exact.fab`; variable arithmetic is limited to exact
+# add/subtract/multiply, while other operations or unsupported value classes
+# refuse. Exact operands are materialized when needed to preserve evaluation.
+#
+# A range axis accepts the supported counted-range HIR shape, evaluates bounds
+# and step into temporaries, checks positive steps, and records binder scope.
+# Reductions currently cover sum, product, and count over a range with a single
+# returned integer term (or the default term); other reduction metadata/body
+# shapes refuse. Range-product loops nest axes, so each inner range is walked
+# for every outer value. Lockstep loops instead advance axes together and require
+# equal cardinalities. Their checks compute unsigned distance without signed
+# overflow, divide by step, account for inclusive endpoints, and keep an extra
+# high flag when the mathematical length exceeds u64; both length and high flag
+# are compared. They are not nested Cartesian-product walks.
+#
+# Output arguments are evaluated left to right. If a later argument emits
+# prelude statements, earlier values are first saved to temporaries, preserving
+# source evaluation order. Exact-representation integers use
+# `faber_exact_to_string`; i64-representation values are passed directly to
+# `fmt`. Module assembly includes `core:fmt` and exact-integer helpers only when
+# needed. Statement/block dispatch supports initialized locals, output, the
+# described range walks, pass, and valueless return. Conditional loops, value
+# mutation modes, break/continue, block values, annotations, and other HIR
+# constructs are refused rather than implying general Odin/HIR support.
 
 import from "norma:emitter"
 import from "norma:sexp"
