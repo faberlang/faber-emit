@@ -14,6 +14,7 @@ import from "norma:text"
 # one Unicode scalar value before emitting Odin's fixed-width Unicode escape.
 # `→` introduces a return type; typed `let` bindings put the type before the name,
 # and `←` initializes a new binding. Conditions use comparisons such as `≡`.
+# `↦` explicitly converts a value; `⊥` supplies a fallback if conversion fails.
 fn utf8_scalar_codepoint(string scalar) → int {
     let list<b8> raw ← text.encode(scalar)
     let int n ← raw.length()
@@ -37,8 +38,7 @@ fn utf8_scalar_codepoint(string scalar) → int {
 }
 
 # Pack the scalar's four bytes, then use Norma's hexadecimal encoder. Here
-# type-first `let` declares a typed binding, `↦` converts, and `⊥` supplies a
-# fallback value if that conversion cannot be performed.
+# `↤` binds an already available value, and `§` interpolates into string text.
 fn format_unicode_escape(int cp) → string {
     let u8 b0 ← (cp / 16777216 % 256) ↦ u8 ⊥ 0
     let u8 b1 ← (cp / 65536 % 256) ↦ u8 ⊥ 0
@@ -50,7 +50,7 @@ fn format_unicode_escape(int cp) → string {
 
 # Odin string literals need escaped quotes, slashes, and common controls. Other
 # ASCII controls use byte escapes; printable non-ASCII characters become Unicode
-# escapes after UTF-8 scalar decoding.
+# escapes after UTF-8 scalar decoding. `«…»` quotes literal text.
 fn format_odin_char(char ch) → string {
     if ch ≡ '"' then return «\\"»
 
@@ -75,6 +75,7 @@ fn format_odin_char(char ch) → string {
 
 # A parsed brace escape already gives a code point: ASCII is decoded back to a
 # character where possible, while larger values use the same Unicode form.
+# `for from` iterates a collection.
 fn format_odin_codepoint(int cp) → string {
     if cp ≽ 128 then return format_unicode_escape(cp)
 
@@ -93,6 +94,7 @@ fn format_odin_codepoint(int cp) → string {
 # values beyond Unicode or in the surrogate range. `∪ none` marks an optional
 # value; `is none` checks its empty case. Type-first `mut` declares a mutable
 # binding, whose value can be reassigned with `←`; `≻`, `≽`, and `≼` compare.
+# `✓` and `✗` select values according to a condition.
 fn decode_hex_codepoint(string raw_hex) → int {
     let string even_hex ← raw_hex.length() % 2 ≡ 1 ✓ "0§"(raw_hex) ✗ raw_hex
     let list<b8> ∪ none maybe_bytes ← encoding.try_decode_hex(even_hex)
@@ -114,6 +116,7 @@ fn decode_hex_codepoint(string raw_hex) → int {
 # Accept only nonempty, at-most-six-digit `\\u{...}` escapes with valid hex
 # and a Unicode scalar. A malformed escape reports failure to the caller, which
 # preserves the backslash-u text rather than consuming it as a valid escape.
+# `for ∞ while` repeats until its condition fails.
 fn parse_unicode_brace(list<char> chars, int start) → list<int> {
     let int n ← chars.length()
 
@@ -141,8 +144,7 @@ fn parse_unicode_brace(list<char> chars, int start) → list<int> {
 }
 
 # Recognize standard escapes and Unicode braces; unknown escapes retain their
-# slash and format the following character normally. `↤` binds a value already
-# available (rather than declaring it), and `✓` / `✗` select conditional values.
+# slash and format the following character normally.
 fn decode_escape(list<char> chars, int i, mut list<string> parts) → int {
     let int n ← chars.length()
 
@@ -209,8 +211,6 @@ fn decode_escape(list<char> chars, int i, mut list<string> parts) → int {
 
 # Walk the raw content one character at a time, decoding backslash escapes and
 # escaping ordinary characters before surrounding the joined pieces with quotes.
-# `for from` iterates a collection; `for ∞ while` repeats until its condition
-# fails. `→` marks a function's return type, and `«…»` quotes literal text.
 @ public
 fn odin_string(string raw) → string {
     mut list<char> chars ← []
@@ -239,7 +239,7 @@ fn odin_string(string raw) → string {
 
 # Odin names are restricted here to ASCII letters, digits, and underscore.
 # Replace every other character with `_`, prefix a leading digit, and use the
-# supplied fallback for empty input. `§` interpolates values into string text.
+# supplied fallback for empty input.
 @ public
 fn sanitize_ident(string raw, string fallback) → string {
     if raw ≡ "" then return fallback
