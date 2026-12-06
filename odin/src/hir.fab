@@ -2,7 +2,16 @@
 locale = "en"
 
 +++ faber
-# Canonical S-expression HIR query, type-classification, and construct-naming helpers.
+# HIR is the S-expression artifact consumed by main.fab and emitter.fab. These
+# helpers keep node/list access, type-table interpretation, and refusal wording
+# consistent while the emitter accepts only a deliberately small scalar subset.
+#
+# In the section/locale header above, `const` first binds a compile-time value;
+# `=` introduces that binding. Runtime bindings instead use type-first `let`
+# and `←`. Function results follow `→`; comparisons use symbols such as `≡`,
+# `≺`, and `≽`. `↤ ... ⊥ fallback` parses with an explicit fallback, `§`
+# joins text, and `for range a ‥ b` walks a half-open range. `for from` walks
+# the elements of a collection.
 
 import from "norma:sexp"
 
@@ -11,6 +20,10 @@ const int TY_INT = 1
 @ public
 const int TY_TEXT = 2
 
+# A type ID is an index into the type table assembled by main.fab from the
+# HIR artifact. The table stores S-expression node IDs; -1 marks a missing or
+# invalid lookup. Alias resolution follows alias targets recursively, leaving
+# malformed or out-of-range IDs unsupported rather than indexing blindly.
 @ public
 fn type_node(list<int> type_nodes, int ty_id) → int {
     if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return -1
@@ -32,6 +45,9 @@ fn resolve_alias_node(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
     return nid
 }
 
+# Reduction eligibility is narrower than scalar classification: only primitive
+# integers and supported i64/signed-bits/unsigned-bits integer widths qualify.
+# Other scalar forms may be emitted, but cannot serve as reduction accumulators.
 fn is_i64_or_wide_int_width(sexp.Tree tree, int w) → bool {
     if sexp.is_symbol(tree, w) and sexp.text(tree, w) ≡ "i64" then return true
 
@@ -58,6 +74,9 @@ fn is_reduction_int_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bo
 }
 
 # Returns `exact.TY_INT`, `exact.TY_TEXT`, or `0` when unsupported.
+# The scalar code is used by emitter.fab to select supported operand handling.
+# In particular, classification does not imply reduction eligibility: strings
+# and i64 integers classify, while reduction has its own stricter predicate.
 @ public
 fn classify_type_code(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
     let int nid ← resolve_alias_node(tree, type_nodes, ty_id)
@@ -84,6 +103,9 @@ fn classify_type_code(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
     return 0
 }
 
+# Human-readable refusal reason for an unsupported type. Keep these descriptions
+# about the source construct, not internal S-expression tags: emitter.fab uses
+# them in structured refusals when scalar classification fails.
 @ public
 fn classify_type_refusal(sexp.Tree tree, list<int> type_nodes, int ty_id) → string {
     let int nid ← resolve_alias_node(tree, type_nodes, ty_id)
@@ -100,6 +122,8 @@ fn classify_type_refusal(sexp.Tree tree, list<int> type_nodes, int ty_id) → st
     return describe_type_parts(tree, tag, ks)
 }
 
+# Convert HIR declaration tags into readable names for emitter refusals; unknown
+# tags pass through so diagnostics retain information rather than hiding it.
 @ public
 fn item_construct_name(string ktag) → string {
     switch ktag {
@@ -116,6 +140,8 @@ fn item_construct_name(string ktag) → string {
     return ktag
 }
 
+# Child IDs exclude the parent list head. Search only list children and return
+# the matching child's node ID, or -1 when absent.
 @ public
 fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
     let list<int> ks ← sexp.kids_of(tree, parent_id)
@@ -135,8 +161,8 @@ fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
     return -1
 }
 
-# Head symbol of an already-materialized child list; shares `head_sym`'s
-# empty-list and non-symbol fallbacks so callers need only one `kids_of`.
+# Return the head symbol of a materialized child list, or empty text when its
+# head is absent or not a symbol; callers can reuse kids_of's result.
 fn kids_head_sym(sexp.Tree tree, list<int> ks) → string {
     if ks.length() ≡ 0 then return ""
 
@@ -180,6 +206,8 @@ fn def_key(sexp.Tree tree, int id) → string {
     return "§:§"(sexp.text(tree, ks[1]), sexp.text(tree, ks[2]))
 }
 
+# HIR atoms are text in the S-expression tree. Invalid integer text uses the
+# explicit fallback (-1 here, zero for i128 below), avoiding unchecked parsing.
 @ public
 fn parse_int_atom(sexp.Tree tree, int id) → int {
     let string raw ← sexp.text(tree, id)
@@ -194,7 +222,8 @@ fn parse_i128_atom(sexp.Tree tree, int id) → i128 {
     return v
 }
 
-# Scan the module subtree for `(family ...)` patterns before emission.
+# Recursively inspect the module subtree for a `(family ...)` pattern before
+# emission; a non-list node cannot contain a matching pattern.
 @ public
 fn scan_family_pattern(sexp.Tree tree, int id) → bool {
     if not sexp.is_list(tree, id) then return false
@@ -212,6 +241,8 @@ fn scan_family_pattern(sexp.Tree tree, int id) → bool {
     return false
 }
 
+# These labels are user-facing explanations for refusals, not type-system
+# decisions. Keep them aligned with the shapes recognized by the type table.
 fn describe_primitive(string name) → string {
     switch name {
         case "float" { return "float type" }
@@ -269,6 +300,7 @@ fn describe_type_parts(sexp.Tree tree, string tag, list<int> ks) → string {
     return "type outside the scalar subset"
 }
 
+# Binary operator labels likewise turn HIR tags into readable refusal text.
 @ public
 fn binary_name(string op) → string {
     switch op {
@@ -314,6 +346,9 @@ fn binary_name(string op) → string {
     return "binary expression"
 }
 
+# Map expression tags to names used when emitter.fab refuses an unsupported
+# construct. Preserve explicit names for special unsupported forms; unknown tags
+# remain visible through the fallback below.
 @ public
 fn construct_name(string tag) → string {
     switch tag {
