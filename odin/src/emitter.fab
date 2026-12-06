@@ -146,8 +146,8 @@ class OdinEmitter {
     # =========================================================================
 
     fn emit_literal(int lit_id) → exact.Operand {
-        let string tag ← hir.head_sym(self.tree, lit_id)
         let list<int> ks ← sexp.kids_of(self.tree, lit_id)
+        let string tag ← sexp.is_list(self.tree, lit_id) and ks.length() ≻ 0 and sexp.is_symbol(self.tree, ks[0]) ✓ sexp.text(self.tree, ks[0]) ✗ ""
 
         switch tag {
             case "int" { return self.operand_int(hir.parse_i128_atom(self.tree, ks[1])) }
@@ -277,8 +277,8 @@ class OdinEmitter {
     fn emit_exact_expr(mut list<string> out, int expr_id) → exact.Operand {
         let list<int> ek ← sexp.kids_of(self.tree, expr_id)
         let int kind_id ← ek[4]
-        let string tag ← hir.head_sym(self.tree, kind_id)
         let list<int> kk ← sexp.kids_of(self.tree, kind_id)
+        let string tag ← sexp.is_list(self.tree, kind_id) and kk.length() ≻ 0 and sexp.is_symbol(self.tree, kk[0]) ✓ sexp.text(self.tree, kk[0]) ✗ ""
 
         if tag ≡ "binary" {
             let string op ← sexp.text(self.tree, kk[1])
@@ -385,8 +385,8 @@ class OdinEmitter {
 
         let list<int> ek ← sexp.kids_of(self.tree, expr_id)
         let int kind_id ← ek[4]
-        let string tag ← hir.head_sym(self.tree, kind_id)
         let list<int> kk ← sexp.kids_of(self.tree, kind_id)
+        let string tag ← sexp.is_list(self.tree, kind_id) and kk.length() ≻ 0 and sexp.is_symbol(self.tree, kk[0]) ✓ sexp.text(self.tree, kk[0]) ✗ ""
 
         switch tag {
             case "path" { return self.emit_path(kk[1]) }
@@ -518,11 +518,10 @@ class OdinEmitter {
         for range 1 ‥ stmts.length() let si {
             let list<int> stk ← sexp.kids_of(self.tree, stmts[si])
             let int skind ← stk[3]
-            let string stag ← hir.head_sym(self.tree, skind)
+            let list<int> rtk ← sexp.kids_of(self.tree, skind)
+            let string stag ← sexp.is_list(self.tree, skind) and rtk.length() ≻ 0 and sexp.is_symbol(self.tree, rtk[0]) ✓ sexp.text(self.tree, rtk[0]) ✗ ""
 
             if stag ≡ "return" {
-                let list<int> rtk ← sexp.kids_of(self.tree, skind)
-
                 if not hir.is_nil(self.tree, rtk[1]) and returned ≺ 0 {
                     returned ← rtk[1]
                 }
@@ -893,8 +892,8 @@ class OdinEmitter {
     fn emit_expr_stmt(mut list<string> out, int expr_id) → void {
         let list<int> ek ← sexp.kids_of(self.tree, expr_id)
         let int kind_id ← ek[4]
-        let string tag ← hir.head_sym(self.tree, kind_id)
         let list<int> kk ← sexp.kids_of(self.tree, kind_id)
+        let string tag ← sexp.is_list(self.tree, kind_id) and kk.length() ≻ 0 and sexp.is_symbol(self.tree, kk[0]) ✓ sexp.text(self.tree, kk[0]) ✗ ""
 
         switch tag {
             case "output" { self.emit_print(mut out, sexp.text(self.tree, kk[1]), kk[2]) }
@@ -967,8 +966,8 @@ class OdinEmitter {
 
         let list<int> sk ← sexp.kids_of(self.tree, stmt_id)
         let int kind_id ← sk[3]
-        let string tag ← hir.head_sym(self.tree, kind_id)
         let list<int> kk ← sexp.kids_of(self.tree, kind_id)
+        let string tag ← sexp.is_list(self.tree, kind_id) and kk.length() ≻ 0 and sexp.is_symbol(self.tree, kk[0]) ✓ sexp.text(self.tree, kk[0]) ✗ ""
 
         switch tag {
             case "local-statement" { self.emit_local(mut out, kk[1]) }
