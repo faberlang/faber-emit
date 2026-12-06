@@ -1,0 +1,313 @@
++++ toml
+locale = "en"
+
++++ faber
+# Exact-integer cap rules, inline Odin exact-int helpers, and emitter value records.
+
+import from "./hir"
+
+@ public
+class Local {
+    let string name
+    let int ty
+    let bool has_const
+    let i128 const_val
+}
+
+@ public
+class Operand {
+    let string text
+    let int ty
+    let bool has_const
+    let i128 const_val
+    let int int_repr
+}
+
+@ public
+class Axis {
+    let string binder
+    let string init
+    let string cond
+    let string advance
+    let string overflow
+}
+
+@ public
+fn in_exact_cap(i128 v) → bool {
+    return v ≽ CAP_MIN and v ≼ CAP_MAX
+}
+
+@ public
+fn fits_i64(i128 v) → bool {
+    return v ≽ I64_MIN_VAL and v ≼ I64_MAX_VAL
+}
+
+@ public
+fn odin_type_name(int ty) → string {
+    if ty ≡ hir.TY_INT then return "i64"
+
+    return "string"
+}
+
+fn append_indented_lines(mut list<string> out, string body_text) → void {
+    if body_text ≡ "" then return
+
+    let list<string> lines ← body_text.split("\n")
+
+    for from lines let line {
+        if line ≢ "" {
+            out.append("\t§\n"(line))
+        }
+    }
+}
+
+@ public
+fn empty_axis() → Axis {
+    return Axis { binder = "", init = "", cond = "", advance = "", overflow = "" }
+}
+
+@ public
+fn build_explicit_axis(string binder, string start_temp, string end_temp, string asc, string magnitude, bool inclusive) → Axis {
+    let string up ← inclusive ✓ "<=" ✗ "<"
+    let string down ← inclusive ✓ ">=" ✗ ">"
+    let string cond ← "(§ && § § §) || (!§ && § § §)"(asc, binder, up, end_temp, asc, binder, down, end_temp)
+    let string advance ← "§ += (§ if § else -§)"(binder, magnitude, asc, magnitude)
+    let string overflow ← "(§ && § > 9223372036854775807 - §) || (!§ && § < -9223372036854775807 - 1 + §)"(asc, binder, magnitude, asc, binder, magnitude)
+    return Axis { binder = binder, init = start_temp, cond = cond, advance = advance, overflow = overflow }
+}
+
+@ public
+fn build_implied_axis(string binder, string end_temp, string magnitude, bool inclusive) → Axis {
+    let string op ← inclusive ✓ "<=" ✗ "<"
+    let string cond ← "§ § §"(binder, op, end_temp)
+    let string advance ← "§ += §"(binder, magnitude)
+    let string overflow ← "§ > 9223372036854775807 - §"(binder, magnitude)
+    return Axis { binder = binder, init = "0", cond = cond, advance = advance, overflow = overflow }
+}
+
+@ public
+fn is_folding_op(string op) → bool {
+    switch op {
+        case "add" { return true }
+        case "sub" { return true }
+        case "mul" { return true }
+        case "div" { return true }
+        case "mod" { return true }
+    }
+
+    return false
+}
+
+fn checked_mul_cap(i128 a, i128 b) → i128 ⇥ string {
+    let i128 abs_a ← a ≺ 0 ✓ -a ✗ a
+    let i128 abs_b ← b ≺ 0 ✓ -b ✗ b
+
+    if abs_b ≢ 0 and abs_a ≻ CAP_MAX / abs_b {
+        throw "integer constant beyond the 64-bit representation cap"
+    }
+
+    return a * b
+}
+
+# Exact constant folding over the runner's 64-bit representation cap.
+# Faber `/` and `%` already use floor semantics.
+@ public
+fn fold_const_binary(string op, i128 a, i128 b) → i128 ⇥ string {
+    if not in_exact_cap(a) or not in_exact_cap(b) {
+        throw "integer constant beyond the 64-bit representation cap"
+    }
+
+    switch op {
+        case "add" { return a + b }
+        case "sub" { return a - b }
+        case "mul" { return checked_mul_cap(a, b) }
+        case "div" {
+            if b ≡ 0 then throw "integer division by zero"
+
+            return a / b
+        }
+        case "mod" {
+            if b ≡ 0 then throw "integer remainder by zero"
+
+            return a % b
+        }
+    }
+
+    return a
+}
+
+@ public
+fn emit_axis_nest(mut list<string> out, list<Axis> axes, string body_text) → void {
+    for from axes let axis {
+        out.append("\tfor §: i64 = §; §; § {\n"(axis.binder, axis.init, axis.cond, axis.advance))
+    }
+
+    for from axes let axis {
+        out.append("\t\t_ = §\n"(axis.binder))
+    }
+
+    append_indented_lines(mut out, body_text)
+    let int count ← axes.length()
+
+    for exclusive count let i {
+        let Axis axis ← axes[count - 1 - i]
+        out.append("\t\tif § do break\n"(axis.overflow))
+        out.append("\t}\n")
+    }
+}
+
+@ public
+fn emit_lockstep_loop(mut list<string> out, list<Axis> axes, string coord_name, string body_text) → void {
+    for from axes let axis {
+        out.append("\t§: i64 = §\n"(axis.binder, axis.init))
+    }
+
+    if coord_name ≢ "" {
+        out.append("\t§: i64 = 0\n"(coord_name))
+    }
+
+    mut list<string> conds ← []
+
+    for from axes let axis {
+        conds.append("(§)"(axis.cond))
+    }
+
+    out.append("\tfor § {\n"(conds.join(" && ")))
+
+    for from axes let axis {
+        out.append("\t\t_ = §\n"(axis.binder))
+    }
+
+    if coord_name ≢ "" {
+        out.append("\t\t_ = §\n"(coord_name))
+    }
+
+    append_indented_lines(mut out, body_text)
+
+    for from axes let axis {
+        out.append("\t\tif § do break\n"(axis.overflow))
+    }
+
+    for from axes let axis {
+        out.append("\t\t§\n"(axis.advance))
+    }
+
+    if coord_name ≢ "" {
+        out.append("\t\t§ += 1\n"(coord_name))
+    }
+
+    out.append("\t}\n")
+}
+
+@ public
+const int REPR_I64 = 0
+@ public
+const int REPR_EXACT = 1
+
+@ public
+const i128 CAP_MIN = -9223372036854775808
+@ public
+const i128 CAP_MAX = 18446744073709551615
+@ public
+const i128 I64_MIN_VAL = -9223372036854775808
+@ public
+const i128 I64_MAX_VAL = 9223372036854775807
+
+# =============================================================================
+# Exact-Integer Helpers (emitted inline only when needed)
+# =============================================================================
+
+@ public
+fn exact_int_helpers() → string {
+    return «Faber_Exact_Int :: struct {
+    negative: bool,
+    magnitude: u64,
+}
+
+faber_exact_make :: proc(negative: bool, magnitude: u64) -> Faber_Exact_Int {
+    if negative && magnitude > 9223372036854775808 do panic("integer overflow")
+    return Faber_Exact_Int{negative && magnitude != 0, magnitude}
+}
+
+faber_exact_from_i64 :: proc(value: i64) -> Faber_Exact_Int {
+    if value < 0 {
+        return faber_exact_make(true, u64(-(value + 1)) + 1)
+    }
+    return faber_exact_make(false, u64(value))
+}
+
+faber_exact_to_i64 :: proc(value: Faber_Exact_Int) -> i64 {
+    if value.negative {
+        if value.magnitude > 9223372036854775808 do panic("integer overflow")
+        if value.magnitude == 9223372036854775808 do return -9223372036854775807 - 1
+        return -i64(value.magnitude)
+    }
+    if value.magnitude > 9223372036854775807 do panic("integer overflow")
+    return i64(value.magnitude)
+}
+
+faber_exact_neg :: proc(value: Faber_Exact_Int) -> Faber_Exact_Int {
+    if value.negative && value.magnitude > 9223372036854775808 do panic("integer overflow")
+    return faber_exact_make(!value.negative, value.magnitude)
+}
+
+faber_exact_add :: proc(a, b: Faber_Exact_Int) -> Faber_Exact_Int {
+    if (a.negative && a.magnitude > 9223372036854775808) || (b.negative && b.magnitude > 9223372036854775808) do panic("integer overflow")
+    if a.negative == b.negative {
+        if a.magnitude > 18446744073709551615 - b.magnitude do panic("integer overflow")
+        return faber_exact_make(a.negative, a.magnitude + b.magnitude)
+    }
+    if a.magnitude >= b.magnitude {
+        return faber_exact_make(a.negative, a.magnitude - b.magnitude)
+    }
+    return faber_exact_make(b.negative, b.magnitude - a.magnitude)
+}
+
+faber_exact_sub :: proc(a, b: Faber_Exact_Int) -> Faber_Exact_Int {
+    if (a.negative && a.magnitude > 9223372036854775808) || (b.negative && b.magnitude > 9223372036854775808) do panic("integer overflow")
+    if a.negative != b.negative {
+        if a.magnitude > 18446744073709551615 - b.magnitude do panic("integer overflow")
+        return faber_exact_make(a.negative, a.magnitude + b.magnitude)
+    }
+    if a.magnitude >= b.magnitude {
+        return faber_exact_make(a.negative, a.magnitude - b.magnitude)
+    }
+    return faber_exact_make(!a.negative, b.magnitude - a.magnitude)
+}
+
+faber_exact_mul :: proc(a, b: Faber_Exact_Int) -> Faber_Exact_Int {
+    if (a.negative && a.magnitude > 9223372036854775808) || (b.negative && b.magnitude > 9223372036854775808) do panic("integer overflow")
+    if b.magnitude != 0 && a.magnitude > 18446744073709551615 / b.magnitude do panic("integer overflow")
+    return faber_exact_make(a.negative != b.negative, a.magnitude * b.magnitude)
+}
+faber_exact_to_string :: proc(value: Faber_Exact_Int) -> string {
+    digits: [20]u8
+    count := 0
+    magnitude := value.magnitude
+    if magnitude == 0 {
+        digits[19] = 48
+        count = 1
+    } else {
+        for magnitude > 0 {
+            digits[19-count] = u8(48 + magnitude % 10)
+            magnitude /= 10
+            count += 1
+        }
+    }
+    offset := 0
+    if value.negative {
+        offset = 1
+    }
+    output := make([]u8, offset+count)
+    if value.negative {
+        output[0] = 45
+    }
+    for i in 0..<count {
+        output[offset+i] = digits[20-count+i]
+    }
+    return string(output)
+}
+
+»
+}
+

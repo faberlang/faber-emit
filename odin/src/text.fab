@@ -1,0 +1,248 @@
++++ toml
+locale = "en"
+
++++ faber
+# Idiomatic Norma-backed Odin string escaping and identifier sanitization.
+
+import from "norma:encoding"
+import from "norma:text"
+
+# Decode one non-ASCII scalar's UTF-8 bytes into its Unicode scalar code point.
+fn utf8_scalar_codepoint(string scalar) → int {
+    let list<b8> raw ← text.encode(scalar)
+    let int n ← raw.length()
+
+    if n ≡ 0 then return 0
+
+    let int b0 ← (raw[0] ↦ u8) ↦ int
+
+    if n ≡ 1 then return b0
+
+    let int b1 ← (raw[1] ↦ u8) ↦ int
+
+    if n ≡ 2 then return (b0 - 192) * 64 + (b1 - 128)
+
+    let int b2 ← (raw[2] ↦ u8) ↦ int
+
+    if n ≡ 3 then return (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
+
+    let int b3 ← (raw[3] ↦ u8) ↦ int
+    return (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
+}
+
+# Format a Unicode scalar value as an 8-digit lowercase `\U` escape via `norma:encoding.hex`.
+fn format_unicode_escape(int cp) → string {
+    let u8 b0 ← (cp / 16777216 % 256) ↦ u8 ⊥ 0
+    let u8 b1 ← (cp / 65536 % 256) ↦ u8 ⊥ 0
+    let u8 b2 ← (cp / 256 % 256) ↦ u8 ⊥ 0
+    let u8 b3 ← (cp % 256) ↦ u8 ⊥ 0
+    let list<b8> bytes ↤ [b0, b1, b2, b3]
+    return "\\U§"(encoding.hex(bytes))
+}
+
+# Format one decoded Unicode scalar as an Odin string-literal piece.
+fn format_odin_char(char ch) → string {
+    if ch ≡ '"' then return «\\"»
+
+    if ch ≡ '\\' then return "\\\\"
+
+    if ch ≡ '\n' then return "\\n"
+
+    if ch ≡ '\r' then return "\\r"
+
+    if ch ≡ '\t' then return "\\t"
+
+    let string s ← ch ↦ string
+
+    if ch.ascii() {
+        if not ch.control() then return s
+
+        return "\\x§"(encoding.hex(text.encode(s)))
+    }
+
+    return format_unicode_escape(utf8_scalar_codepoint(s))
+}
+
+# Format a decoded scalar code point (from `\u{...}`) as an Odin literal piece.
+fn format_odin_codepoint(int cp) → string {
+    if cp ≽ 128 then return format_unicode_escape(cp)
+
+    let u8 byte ← cp ↦ u8 ⊥ 0
+    let list<b8> raw ↤ [byte]
+    let string decoded ← text.try_decode(raw) coalesce ""
+
+    for from decoded let ch {
+        return format_odin_char(ch)
+    }
+
+    return "\\x§"(encoding.hex(raw))
+}
+
+fn decode_hex_codepoint(string raw_hex) → int {
+    let string even_hex ← raw_hex.length() % 2 ≡ 1 ✓ "0§"(raw_hex) ✗ raw_hex
+    let list<b8> ∪ none maybe_bytes ← encoding.try_decode_hex(even_hex)
+
+    if maybe_bytes is none then return -1
+
+    let list<b8> bytes ↤ maybe_bytes
+    mut int cp ← 0
+
+    for from bytes let b {
+        cp ← cp * 256 + ((b ↦ u8) ↦ int)
+    }
+
+    if cp ≻ 1114111 or (cp ≽ 55296 and cp ≼ 57343) then return -1
+
+    return cp
+}
+
+# Parse a `\u{H...}` escape starting at `chars[start] == '{'`.
+# Returns `[next_index, codepoint]` on success, or `[-1, 0]` on malformed input.
+fn parse_unicode_brace(list<char> chars, int start) → list<int> {
+    let int n ← chars.length()
+
+    if start ≽ n or chars[start] ≢ '{' then return [-1, 0]
+
+    mut list<string> digits ← []
+    mut int j ← start + 1
+
+    for ∞ while j ≺ n and digits.length() ≼ 6 {
+        if chars[j] ≡ '}' then break
+
+        digits.append(chars[j] ↦ string)
+        j ← j + 1
+    }
+
+    if j ≽ n or chars[j] ≢ '}' or digits.length() ≡ 0 or digits.length() ≻ 6 {
+        return [-1, 0]
+    }
+
+    let int cp ← decode_hex_codepoint(digits.join(""))
+
+    if cp ≺ 0 then return [-1, 0]
+
+    return [j + 1, cp]
+}
+
+# Decode one escape sequence starting at `chars[i] == '\\'`.
+# Appends the Odin-escaped output piece(s) to `parts` and returns the next index.
+fn decode_escape(list<char> chars, int i, mut list<string> parts) → int {
+    let int n ← chars.length()
+
+    if i + 1 ≽ n {
+        parts.append("\\\\")
+        return i + 1
+    }
+
+    let char next ← chars[i + 1]
+
+    if next ≡ '\\' {
+        parts.append("\\\\")
+        return i + 2
+    }
+
+    if next ≡ '"' {
+        parts.append(«\\"»)
+        return i + 2
+    }
+
+    if next ≡ '\'' or next ≡ '`' {
+        parts.append(next ↦ string)
+        return i + 2
+    }
+
+    if next ≡ 'n' {
+        parts.append("\\n")
+        return i + 2
+    }
+
+    if next ≡ 't' {
+        parts.append("\\t")
+        return i + 2
+    }
+
+    if next ≡ 'r' {
+        parts.append("\\r")
+        return i + 2
+    }
+
+    let string next_s ← next ↦ string
+
+    if next_s ≡ "»" {
+        parts.append(format_odin_char(next))
+        return i + 2
+    }
+
+    if next ≡ 'u' {
+        let list<int> parsed ← parse_unicode_brace(chars, i + 2)
+
+        if parsed[0] ≽ 0 {
+            parts.append(format_odin_codepoint(parsed[1]))
+            return parsed[0]
+        }
+
+        parts.append("\\\\u")
+        return i + 2
+    }
+
+    parts.append("\\\\")
+    parts.append(format_odin_char(next))
+    return i + 2
+}
+
+# Unescape a raw Faber string literal and format it as an Odin string literal.
+@ public
+fn odin_string(string raw) → string {
+    mut list<char> chars ← []
+
+    for from raw let ch {
+        chars.append(ch)
+    }
+
+    mut list<string> parts ← [«"»]
+    mut int i ← 0
+    let int n ← chars.length()
+
+    for ∞ while i ≺ n {
+        if chars[i] ≡ '\\' {
+            i ← decode_escape(chars, i, mut parts)
+        }
+        else {
+            parts.append(format_odin_char(chars[i]))
+            i ← i + 1
+        }
+    }
+
+    parts.append(«"»)
+    return parts.join("")
+}
+
+# Sanitize an identifier into Odin's ASCII identifier subset (`[A-Za-z_][A-Za-z0-9_]*`).
+@ public
+fn sanitize_ident(string raw, string fallback) → string {
+    if raw ≡ "" then return fallback
+
+    mut list<string> parts ← []
+    mut bool first ← true
+
+    for from raw let ch {
+        if first and ch.ascii() and ch.digit() {
+            parts.append("_")
+        }
+
+        first ← false
+
+        if ch.ascii() and (ch.letter() or ch.digit() or ch ≡ '_') {
+            parts.append(ch ↦ string)
+        }
+        else {
+            parts.append("_")
+        }
+    }
+
+    let string result ← parts.join("")
+
+    if result ≡ "" then return fallback
+
+    return result
+}
