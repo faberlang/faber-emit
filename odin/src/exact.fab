@@ -2,10 +2,36 @@
 locale = "en"
 
 +++ faber
-# Exact-integer cap rules, inline Odin exact-int helpers, and emitter value records.
+# =============================================================================
+# exact.fab — exact-integer caps, range axes, and generated Odin helpers.
+# =============================================================================
+#
+# This module is imported by emitter.fab, which turns the compiler's canonical
+# high-level intermediate representation (HIR) into Odin. An exact integer is
+# a mathematical integer tracked host-side while compiling, not an Odin value.
+#   • Local and Operand describe the values the emitter tracks while walking
+#     expressions: a source binding and one emitted expression fragment.
+#   • Axis describes one range axis: the Odin pieces for a loop plus the
+#     source-level extent that the emitter uses for lockstep checks.
+#   • in_exact_cap and fold_const_binary enforce the exact-integer cap, while
+#     fits_i64 selects the plain i64 window; constants fold before emission.
+#   • emit_axis_nest and emit_lockstep_loop build nested and lockstep loops.
+#   • exact_int_helpers is a «…» block string holding Odin source for the
+#     sign-and-magnitude helpers. emitter.fab writes it once, only when the
+#     program needs the exact representation.
+#
+# File shape: `+++ toml` above is the frontmatter section; `locale` selects
+# the English reader surface, and `+++ faber` opens the executable body.
+# `@ public` exports a declaration to other modules, while
+# `import from "./hir"` brings in the HIR query helpers used for type codes.
 
 import from "./hir"
 
+# A source binding known to the emitter. `class` declares a record; its
+# fields use the type-first form `let <type> <name>` and have no initializer.
+# `name` is the generated Odin identifier, `ty` is a HIR type code
+# (hir.TY_INT or hir.TY_TEXT), and `const_val` is an i128 exact integer when
+# `has_const` is true, letting the emitter fold references to known constants.
 @ public
 class Local {
     let string name
@@ -14,6 +40,11 @@ class Local {
     let i128 const_val
 }
 
+# One emitted expression fragment, before it is placed into Odin output.
+# `text` is Odin source: a literal, a name, or a call. `ty` and the constant
+# fields match Local. `int_repr` is REPR_I64 for a plain i64 value or
+# REPR_EXACT for a sign-and-magnitude Faber_Exact_Int, so callers know when
+# to widen, narrow, or materialize the fragment before using it.
 @ public
 class Operand {
     let string text
@@ -23,6 +54,13 @@ class Operand {
     let int int_repr
 }
 
+# One range axis. The first five strings are Odin source fragments: `binder`
+# is the loop variable, `init`, `cond`, and `advance` fill
+# `for binder: i64 = init; cond; advance`, and `overflow` is a boolean guard
+# emitted as `if overflow do break` before the next step. The extent_* fields
+# preserve the source range's bounds, step, and inclusive/implied flags; the
+# emitter uses them for lockstep cardinality and coordinate checks, not for
+# the loop body itself.
 @ public
 class Axis {
     let string binder
@@ -37,16 +75,24 @@ class Axis {
     let bool extent_implied
 }
 
+# Comparisons use glyphs: ≽ is >=, ≼ is <=, ≻ is >, ≺ is <, ≡ is ==, and
+# ≢ is !=. `fn ... → bool` declares a success return type, and `return`
+# produces the value. This predicate accepts only exact integers inside the
+# asymmetric cap defined with the CAP_* constants below.
 @ public
 fn in_exact_cap(i128 v) → bool {
     return v ≽ CAP_MIN and v ≼ CAP_MAX
 }
 
+# The plain i64 window is narrower than the exact cap. Values inside it are
+# emitted as ordinary Odin literals; in-cap values outside it need the exact
+# representation.
 @ public
 fn fits_i64(i128 v) → bool {
     return v ≽ I64_MIN_VAL and v ≼ I64_MAX_VAL
 }
 
+# Map a HIR type code to the Odin type name used in generated declarations.
 @ public
 fn odin_type_name(int ty) → string {
     if ty ≡ hir.TY_INT then return "i64"
@@ -54,6 +100,14 @@ fn odin_type_name(int ty) → string {
     return "string"
 }
 
+# Body text arrives as lines; each non-empty line is inserted one level
+# deeper without reindenting its own content. `mut` before a parameter type
+# declares a mutable borrow, so `out.append` extends the caller's list.
+# Variables bind with `let <type> <name> ← <value>`; `←` binds a declaration
+# or reassigns a value, while `=` initializes record fields and const values.
+# `for from lines let line` walks a collection. `"..."(args)` is a string
+# template: each `§` hole is replaced by the next argument, as in
+# `"\t§\n"(line)`.
 fn append_indented_lines(mut list<string> out, string body_text) → void {
     if body_text ≡ "" then return
 
@@ -66,6 +120,10 @@ fn append_indented_lines(mut list<string> out, string body_text) → void {
     }
 }
 
+# The neutral axis returned when a range is rejected or unsupported. `Axis {`
+# starts a record literal and `field = value` initializes a field; `=` here is
+# field initialization, not variable assignment. The neutral record starts at
+# 0 with step 1 until the emitter fills in the remaining axis pieces.
 @ public
 fn empty_axis() → Axis {
     return Axis {
@@ -82,6 +140,15 @@ fn empty_axis() → Axis {
     }
 }
 
+# An explicit range axis has source start and end expressions. `asc` is a
+# precomputed bool saying the walk goes upward (start <= end), so explicit
+# axes may descend. Inclusive ends use <=/>=, exclusive ends use </>. `✓`/`✗`
+# is the value conditional: `cond ✓ then-expr ✗ else-expr` evaluates only the
+# chosen branch; here it picks the comparison text. The positive `magnitude`
+# is added while ascending and subtracted while descending. The overflow
+# guard tests the binder before the for header advances it: ascending
+# `binder > I64_MAX - magnitude`, descending `binder < I64_MIN + magnitude`
+# (the latter written as `-9223372036854775807 - 1 + magnitude`).
 @ public
 fn build_explicit_axis(string binder, string start_temp, string end_temp, string asc, string magnitude, bool inclusive) → Axis {
     let string up ← inclusive ✓ "<=" ✗ "<"
@@ -103,6 +170,9 @@ fn build_explicit_axis(string binder, string start_temp, string end_temp, string
     }
 }
 
+# An implied range axis is the zero-start form: it walks 0 up to the end
+# expression, inclusive or exclusive, and always ascends. Only the upper
+# overflow guard is needed because the binder cannot move downward.
 @ public
 fn build_implied_axis(string binder, string end_temp, string magnitude, bool inclusive) → Axis {
     let string op ← inclusive ✓ "<=" ✗ "<"
@@ -123,6 +193,8 @@ fn build_implied_axis(string binder, string end_temp, string magnitude, bool inc
     }
 }
 
+# Only these HIR arithmetic operators fold at compile time; other operations
+# are emitted for runtime execution instead.
 @ public
 fn is_folding_op(string op) → bool {
     switch op {
@@ -136,6 +208,10 @@ fn is_folding_op(string op) → bool {
     return false
 }
 
+# `→ i128 ⇥ string` returns an exact integer or a recoverable error string:
+# `throw` raises the error and the caller handles it with `do { ... } catch`.
+# Multiplication can leave the cap even when both operands are inside it, so
+# compare magnitudes before multiplying; this also keeps the i128 product safe.
 fn checked_mul_cap(i128 a, i128 b) → i128 ⇥ string {
     let i128 abs_a ← a ≺ 0 ✓ -a ✗ a
     let i128 abs_b ← b ≺ 0 ✓ -b ✗ b
@@ -147,8 +223,11 @@ fn checked_mul_cap(i128 a, i128 b) → i128 ⇥ string {
     return a * b
 }
 
-# Exact constant folding over the runner's 64-bit representation cap.
-# Faber `/` and `%` already use floor semantics.
+# Fold a constant binary operation over exact integers. Both operands must be
+# inside the cap. Addition and subtraction results are rechecked by the
+# emitter when the folded value is emitted, while multiplication checks its
+# product here. Division and remainder by zero are distinct errors. Faber `/`
+# and `%` already use floor semantics, so i128 division matches the language.
 @ public
 fn fold_const_binary(string op, i128 a, i128 b) → i128 ⇥ string {
     if not in_exact_cap(a) or not in_exact_cap(b) {
@@ -174,6 +253,13 @@ fn fold_const_binary(string op, i128 a, i128 b) → i128 ⇥ string {
     return a
 }
 
+# Build nested loops for a range product, or a single range, as one `for` per
+# axis with the leftmost axis outermost. Each `_ = binder` line marks an Odin
+# loop variable as used. append_indented_lines inserts the body one level
+# deeper. `for exclusive count let i` counts upward from 0 and stops before
+# count, so guards and closing braces are emitted from the innermost axis
+# outward: a guard runs after the body, before the for header advances, and
+# breaks before that step could overflow.
 @ public
 fn emit_axis_nest(mut list<string> out, list<Axis> axes, string body_text) → void {
     for from axes let axis {
@@ -194,6 +280,13 @@ fn emit_axis_nest(mut list<string> out, list<Axis> axes, string body_text) → v
     }
 }
 
+# Build one loop that walks aligned range axes in lockstep instead of nesting
+# them. Every binder is declared before the loop, the axis conditions are
+# joined with `&&`, and all binders advance after one shared body; the
+# optional coordinate counts iterations from 0. `mut` on a local declares a
+# mutable binding, so `conds` can grow. Overflow guards break the single
+# shared loop. emitter.fab emits equal-length checks before calling, so all
+# axes end together.
 @ public
 fn emit_lockstep_loop(mut list<string> out, list<Axis> axes, string coord_name, string body_text) → void {
     for from axes let axis {
@@ -237,11 +330,19 @@ fn emit_lockstep_loop(mut list<string> out, list<Axis> axes, string coord_name, 
     out.append("\t}\n")
 }
 
+# Representation tags stored in Operand.int_repr. `const` declares a
+# compile-time constant and binds its value with `=`; variables use `←`.
 @ public
 const int REPR_I64 = 0
 @ public
 const int REPR_EXACT = 1
 
+# Exact-integer bounds. The cap is asymmetric because the generated
+# representation is a sign plus a u64 magnitude: positives reach
+# CAP_MAX = 2^64 - 1, while negatives stop at CAP_MIN = -2^63 (the i64
+# minimum), so every accepted negative still narrows to i64. I64_MIN_VAL and
+# I64_MAX_VAL are the narrower bounds of a plain i64; fits_i64 uses them to
+# choose between a plain literal and the exact representation.
 @ public
 const i128 CAP_MIN = -9223372036854775808
 @ public
@@ -252,9 +353,23 @@ const i128 I64_MIN_VAL = -9223372036854775808
 const i128 I64_MAX_VAL = 9223372036854775807
 
 # =============================================================================
-# Exact-Integer Helpers (emitted inline only when needed)
+# Exact integer helpers (generated Odin, emitted only when needed)
 # =============================================================================
-
+#
+# `exact_int_helpers` returns one «…» block string. Guillemet literals need no
+# escaping for quotes, may span lines, and end at the first `»`, so this block
+# can hold Odin source without escaping its quotes. emitter.fab writes it once,
+# before main, only when need_exact_int is set: a constant outside i64, exact
+# arithmetic or conversion, an exact reduction, or exact printing needs these
+# helpers.
+#
+# The generated type is sign-and-magnitude rather than i64: `negative` plus a
+# u64 `magnitude` covers every exact integer in the cap. `make` normalizes
+# zero and rejects a negative magnitude beyond 2^63; `from_i64` converts
+# without negating i64 min; `to_i64` narrows and panics outside i64; `neg`,
+# `add`, `sub`, and `mul` do checked magnitude arithmetic and panic on
+# overflow; `to_string` renders the sign and decimal digits. The literal is
+# data: Faber does not parse the Odin source inside it.
 @ public
 fn exact_int_helpers() → string {
     return «Faber_Exact_Int :: struct {
