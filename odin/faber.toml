@@ -10,7 +10,7 @@ edition = "balbus"
 
 [paths]
 source = "src"
-entry = "src/main.fab"
+entry = "main.fab"
 
 [build]
 kind = "bin"
