@@ -76,8 +76,9 @@ fn is_reduction_int_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bo
 
 # Returns `exact.TY_INT`, `exact.TY_TEXT`, or `0` when unsupported.
 # The scalar code is used by emitter.fab to select supported operand handling.
-# In particular, classification does not imply reduction eligibility: strings
-# and i64 integers classify, while reduction has its own stricter predicate.
+# In particular, classification and reduction eligibility are distinct: strings
+# classify but cannot be reduction accumulators, while bit-width integers can be
+# reduction-eligible without classifying here.
 @ public
 fn classify_type_code(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
     let int nid ← resolve_alias_node(tree, type_nodes, ty_id)
