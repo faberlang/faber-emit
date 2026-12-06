@@ -37,8 +37,9 @@ fn utf8_scalar_codepoint(string scalar) → int {
     return (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
 }
 
-# Pack the scalar's four bytes, then use Norma's hexadecimal encoder. Here
-# `↤` binds an already available value, and `§` interpolates into string text.
+# Pack the scalar's four bytes, then use Norma's hexadecimal encoder. `↤`
+# converts the list to the declared type and stores the result in a new binding.
+# `§` interpolates into string text.
 fn format_unicode_escape(int cp) → string {
     let u8 b0 ← (cp / 16777216 % 256) ↦ u8 ⊥ 0
     let u8 b1 ← (cp / 65536 % 256) ↦ u8 ⊥ 0
