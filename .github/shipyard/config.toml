@@ -1,0 +1,6 @@
+# Shipyard configuration for faberlang/faber-emit.
+# Inherits org-level defaults (branch_prefix, trusted_bots, skip_labels,
+# [passes."faber:explain"], [passes."faber:optimize"]) from faberlang/.github.
+
+[repo]
+required_checks = ["pr-review", "faber-idiom-review"]
