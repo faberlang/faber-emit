@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+# diffcheck: trap
+
+# A list read past the end ends the run in `faber run`; the array raises
+# BAD SUBSCRIPT here, after the same output.
+
+main {
+    let list<int> xs ← [1, 2, 3]
+
+    for exclusive 5 let k {
+        print xs[k]
+    }
+}

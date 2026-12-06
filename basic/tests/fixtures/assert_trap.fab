@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+# diffcheck: trap
+
+# A failing `assert` ends the run in `faber run` (the message goes to
+# stderr); BASIC V2 has no stderr, so the listing stops with a division by
+# zero after the same stdout. The passing asserts must not stop it.
+
+fn check(int n) → int {
+    assert n ≻ 0 panic "n must be positive"
+    return n
+}
+
+main {
+    print "before"
+    print check(3)
+    assert 1 ≻ 2 panic "bad"
+    print "after"
+}

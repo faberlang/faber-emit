@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+# diffcheck: run
+
+# Scalar conversions: number/text truthiness to `bool`, and `bool` to the
+# runner's 0/1 number (a BASIC boolean is -1/0, so it is negated).
+
+main {
+    let bool t ← true
+    let bool f ← false
+    print 0 ↦ bool
+    print 42 ↦ bool
+    print 0.0 ↦ bool
+    print 2.5 ↦ bool
+    print t ↦ int
+    print f ↦ int
+    print t ↦ float
+    print f ↦ float
+}

@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
++++ faber
+# diffcheck: trap
+
+# A read of a `copy` tensor past its end traps in the runner and raises
+# BAD SUBSCRIPT here; the line before it prints first.
+
+main {
+    mut tf32[4] a ← tf32[4] {}
+    mut tf32[4] w ← copy a
+    a[0] ← 2.0
+    print w[0]
+    mut int k ← 2
+    k ← k + 7
+    let f32 y ← w[k]
+    print y
+}

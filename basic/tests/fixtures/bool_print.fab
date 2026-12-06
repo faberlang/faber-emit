@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+# diffcheck: run
+
+# Boolean print shows the code locale's display word (`true` / `false` in en).
+# BASIC has no ELSE, so the word is cut from "falsetrue" by the value (-1 / 0).
+
+fn is_even(int n) → bool {
+    return n % 2 ≡ 0
+}
+
+main {
+    let bool flag ← 3 ≻ 2
+    print flag
+    print 3 ≺ 2
+    print is_even(4)
+    print is_even(7)
+}

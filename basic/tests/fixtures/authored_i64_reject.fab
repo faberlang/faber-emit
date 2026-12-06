@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ faber
+# Authored 64-bit integer slots remain refused on target basic (only compiler-
+# widened exact intermediates use the base-256 limb carrier).
+
+main {
+    let i64 wide ← 1
+    print wide
+}
