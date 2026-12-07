@@ -12,6 +12,7 @@ Each workspace member lives at top-level `<target>/` with its own `faber.toml`:
 | --- | --- | --- | --- |
 | `odin/` | `faber-emit-odin` | `+++ sexp hir` | Implemented |
 | `basic/` | `faber-emit-basic` | `+++ sexp hir` + `+++ sexp mir` | Implemented |
+| `evm/` | `faber-emit-evm` | `+++ sexp hir` + `+++ sexp mir` | Implemented |
 
 Planned Wave-1 members:
 - **HIR (`+++ sexp hir`):** `odin/`, `cobol/`, `pascal/`, `haskell/`, `fortran/`
