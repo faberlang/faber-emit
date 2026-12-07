@@ -3,4 +3,5 @@ members = [
     "odin",
     "basic",
     "evm",
+    "cobol",
 ]
