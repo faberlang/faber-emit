@@ -2252,11 +2252,9 @@ class Lower {
 
         if self.has_err() then return
 
-        if not val.contains(" ") {
-            self.u.emit("MOVE § TO §"(val, dest))
-            return
-        }
-
+        # Always round half-even and range-check against d64 bounds so even
+        # direct operands (literals or wide decimal temporaries) cannot bypass
+        # size-error trapping or scale rounding.
         let string wide_d ← self.u.dec_temp()
         self.u.guarded("COMPUTE § ROUNDED MODE NEAREST-EVEN = §"(wide_d, val), "END-COMPUTE", 1)
         let string trap_stmt ← self.u.trap_call(2)
@@ -2768,6 +2766,9 @@ class Lower {
     }
 
     fn lower_print(string kind, int args_node) → void {
+        # In Faber, both `print` and `write` emit a trailing newline to stdout
+        # (non-advancing output uses `console.write_partial`), while `debug`
+        # and `warn` route to stderr (`UPON SYSERR`).
         let string upon ← when kind ≡ "debug" or kind ≡ "warn" then " UPON SYSERR" else ""
         let list<int> aks ← hir.kids_or_empty(self.ctx.tree, args_node)
 
@@ -4380,6 +4381,8 @@ class Lower {
     }
 
     fn emit_reduction_pred_step(string op, int term, string counter, string accum, string init_flag) → void {
+        # Faber closed reductions (`first`, `all`, `any`) evaluate their term
+        # across every walked element (no early exit) so traps match `faber run`.
         if op ≡ "first" {
             if term ≽ 0 {
                 let string test ← self.cond(term)

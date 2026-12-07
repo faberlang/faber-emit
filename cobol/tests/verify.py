@@ -292,7 +292,68 @@ INLINE_EXECUTABLES = [
             "}\n"
         ),
     ),
+    (
+        "write_and_print_lines",
+        (
+            "+++ toml\nlocale = \"en\"\n+++ faber\n"
+            "main {\n"
+            "    write \"a\"\n"
+            "    write \"b\"\n"
+            "    print \"c\"\n"
+            "}\n"
+        ),
+    ),
+    (
+        "reduction_first_full_eval",
+        (
+            "+++ toml\nlocale = \"en\"\n+++ faber\n"
+            "main {\n"
+            "    print reduce via first from -1 … 1 let k { return k ≡ -1 or (1 / k) ≻ 0 }\n"
+            "}\n"
+        ),
+    ),
+    (
+        "reduction_any_full_eval",
+        (
+            "+++ toml\nlocale = \"en\"\n+++ faber\n"
+            "main {\n"
+            "    print reduce via any from -1 … 1 let k { return k ≡ -1 or (1 / k) ≻ 0 }\n"
+            "}\n"
+        ),
+    ),
+    (
+        "reduction_all_full_eval",
+        (
+            "+++ toml\nlocale = \"en\"\n+++ faber\n"
+            "main {\n"
+            "    print reduce via all from -1 … 1 let k { return k ≢ -1 and (1 / k) ≻ 0 }\n"
+            "}\n"
+        ),
+    ),
 ]
+
+
+def verify_direct_decimal_store_bounds(plugin_bin: Path, tmpdir: Path) -> None:
+    """Verify direct d64 literal stores are rounded and range-checked at runtime."""
+    base_src = (
+        "+++ toml\nlocale = \"en\"\n+++ faber\n"
+        "main {\n    let d64 x ← 1.0\n    print x\n}\n"
+    )
+    p = tmpdir / "dec_direct_base.fab"
+    p.write_text(base_src, encoding="utf-8")
+    hir = subprocess.run([FABER, "emit", "--target", "hir", "--no-package", str(p)], capture_output=True, text=True)
+    assert hir.returncode == 0, hir.stderr
+    # Inject a direct out-of-range d64 literal (`99999999999.0`) into the HIR
+    # and confirm the emitted COBOL traps instead of silently truncating.
+    oob_hir = hir.stdout.replace('(float-text 1 "1.0")', '(float-text 99999999999.0 "99999999999.0")')
+    if oob_hir == hir.stdout:
+        oob_hir = hir.stdout.replace('"1.0"', '"99999999999.0"')
+    assert oob_hir != hir.stdout, "expected 1.0 literal in HIR"
+    emit = subprocess.run([str(plugin_bin), "emit", "-"], input=oob_hir, capture_output=True, text=True)
+    assert emit.returncode == 0, emit.stderr
+    cob_rc, _, cob_err = run_cobol(emit.stdout, tmpdir, 9999)
+    if cob_rc == 0:
+        raise AssertionError(f"direct out-of-range d64 store failed to trap: stderr={cob_err!r}")
 
 
 def verify_inline_executables(plugin_bin: Path, tmpdir: Path) -> int:
@@ -362,6 +423,8 @@ def main() -> int:
         work_dir.mkdir()
         ran = verify_fixtures(plugin_bin, work_dir)
         ran_inline = verify_inline_executables(plugin_bin, work_dir)
+        verify_direct_decimal_store_bounds(plugin_bin, work_dir)
+        print("ok   direct d64 literal out-of-range store traps")
         ref_inline = verify_inline_refusals(plugin_bin, work_dir)
 
         print(
