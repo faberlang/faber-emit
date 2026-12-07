@@ -79,7 +79,30 @@ fn method_param_abi_types(sexp.Tree htree, list<int> type_nodes, int params_list
     return param_abi
 }
 
+fn validate_contract_struct(sexp.Tree htree, int class_def, int body_node) → ContractMetadata ∪ none {
+    let int tparams_node ← mir.find_child_by_tag(htree, body_node, "type-params")
+
+    if tparams_node ≽ 0 and sexp.kids_of(htree, tparams_node).length() ≻ 1 {
+        return err_contract_meta(class_def, "generic_class", "contract")
+    }
+
+    let int fields_node ← mir.find_child_by_tag(htree, body_node, "fields")
+
+    if fields_node ≽ 0 and sexp.kids_of(htree, fields_node).length() ≻ 1 {
+        return err_contract_meta(class_def, "contract_fields_unsupported", "fields")
+    }
+
+    return null
+}
+
 fn collect_contract_methods(sexp.Tree htree, list<int> type_nodes, int class_def, int body_node) → ContractMetadata {
+    let ContractMetadata ∪ none invalid ← validate_contract_struct(htree, class_def, body_node)
+
+    if invalid not is none {
+        let ContractMetadata err_meta ↤ invalid
+        return err_meta
+    }
+
     let int methods_node ← mir.find_child_by_tag(htree, body_node, "methods")
     mut list<ContractMethodMeta> out_methods ← []
     mut map<string, bool> seen_selectors ← {}
@@ -171,10 +194,14 @@ class EvmEmitter {
 
         if items_node ≺ 0 then return empty_contract_meta()
 
-        let list<int> item_kids ← sexp.kids_of(self.htree, items_node)
+        mut ContractMetadata selected ← empty_contract_meta()
+        mut bool first ← true
 
-        for range 1 ‥ item_kids.length() let i {
-            let int inode ← item_kids[i]
+        for from sexp.kids_of(self.htree, items_node) let inode {
+            if first {
+                first ← false
+                continue
+            }
 
             if mir.head_sym(self.htree, inode) ≢ "item" then continue
 
@@ -182,15 +209,19 @@ class EvmEmitter {
 
             if iks.length() ≺ 5 then continue
 
-            if not mir.has_annotation(self.htree, iks[3], "contract", "pactum") then continue
+            if not mir.has_evm_contract_annotation(self.htree, iks[3]) then continue
+
+            if selected.present then return err_contract_meta(-1, "multiple_contracts", "contract")
 
             if mir.head_sym(self.htree, iks[4]) ≢ "struct" then return err_contract_meta(-1, "selected_class_missing", "contract")
 
             let int class_def ← mir.decode_def_id(self.htree, iks[2])
-            return collect_contract_methods(self.htree, self.type_nodes, class_def, iks[4])
+            selected ← collect_contract_methods(self.htree, self.type_nodes, class_def, iks[4])
+
+            if selected.err_issue.length() ≻ 0 then return selected
         }
 
-        return empty_contract_meta()
+        return selected
     }
 
     fn check_func_params(int fnode, int recv_local) → void {

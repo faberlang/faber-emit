@@ -167,11 +167,7 @@ fn keccak256_bytes(list<int> input) → list<int> {
     msg[last_idx] ← msg[last_idx] ∨ 0x80
 
     # Absorb 136-byte blocks (17 little-endian 64-bit lanes per block).
-    mut int pos ← 0
-
-    for ∞ {
-        if pos ≽ msg.length() then break
-
+    for exclusive msg.length() step 136 let pos {
         for range 0 ‥ 17 let lane {
             let int base ← pos + lane * 8
             let int w_lo ← msg[base] ∨ (msg[base + 1] ⇐ 8) ∨ (msg[base + 2] ⇐ 16) ∨ (msg[base + 3] ⇐ 24)
@@ -181,7 +177,6 @@ fn keccak256_bytes(list<int> input) → list<int> {
         }
 
         keccak_f1600(mut hi, mut lo)
-        pos ← pos + 136
     }
 
     # Squeeze first 32 bytes (4 little-endian 64-bit lanes).
@@ -206,13 +201,7 @@ fn keccak256_bytes(list<int> input) → list<int> {
 # Encode a string to UTF-8 bytes via `norma:text`.
 fn string_to_utf8_bytes(string input) → list<int> {
     let list<b8> raw ← text.encode(input)
-    mut list<int> out ← []
-
-    for from raw let b {
-        out.append((b ↦ u8) ↦ int)
-    }
-
-    return out
+    return raw.map(b8 b ∴ (b ↦ u8) ↦ int)
 }
 
 # Compute the big-endian 4-byte Ethereum ABI selector as an integer in 0..=0xFFFFFFFF.

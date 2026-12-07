@@ -658,6 +658,89 @@ def verify_contract_abi(plugin_bin: Path) -> int:
     return tx_count
 
 
+def verify_contract_selection_guards(plugin_bin: Path) -> None:
+    fab_path = FIXTURES / "contract_abi.fab"
+    hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab_path)], capture_output=True, text=True)
+    mir = subprocess.run([FABER, "emit", "--target", "mir", str(fab_path)], capture_output=True, text=True)
+    assert hir.returncode == 0 and mir.returncode == 0
+    hir_text = hir.stdout
+    mir_text = mir.stdout
+
+    def run_doc(mod_hir: str) -> tuple[int, dict]:
+        proc = subprocess.run(
+            [str(plugin_bin), "emit", "-"],
+            input=(mod_hir + "\n" + mir_text).encode("utf-8"),
+            capture_output=True,
+        )
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        rec = json.loads(err.splitlines()[-1]) if err else {}
+        return proc.returncode, rec
+
+    # 1. Non-EVM contract target must be ignored (falls through to missing_entry).
+    other_target_hir = hir_text.replace('(string "evm")', '(string "other")')
+    assert other_target_hir != hir_text, "expected (string \"evm\") in contract_abi HIR"
+    rc, rec = run_doc(other_target_hir)
+    if rc != 2 or rec.get("issue") != "missing_entry":
+        raise AssertionError(f"non-EVM contract target: expected missing_entry, got rc={rc} rec={rec}")
+
+    # 2. Declared fields on a selected EVM contract must be rejected.
+    fields_hir = hir_text.replace("(fields)", "(fields (field (def user 9999) \"x\" 0 let false (annotations) nil (span 0 0)))", 1)
+    assert fields_hir != hir_text, "expected empty (fields) in contract_abi HIR"
+    rc, rec = run_doc(fields_hir)
+    if rc != 2 or rec.get("issue") != "contract_fields_unsupported":
+        raise AssertionError(f"contract with fields: expected contract_fields_unsupported, got rc={rc} rec={rec}")
+
+    # 3. Multiple EVM contract items must be rejected, and a preceding non-EVM
+    #    contract must be skipped in favor of the EVM contract.
+    evm_ann = hir_text.find('(string "evm")')
+    assert evm_ann >= 0, "expected (string \"evm\") in contract_abi HIR"
+    item_tok = hir_text.rfind("\n        item\n", 0, evm_ann)
+    assert item_tok >= 0, "expected enclosing item for contract annotation"
+    item_start = hir_text.rfind("(", 0, item_tok)
+    assert item_start >= 0
+    # Find balanced end of that (item ...) form.
+    depth = 0
+    in_str = False
+    esc = False
+    end = item_start
+    for i in range(item_start, len(hir_text)):
+        c = hir_text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        else:
+            if c == '"':
+                in_str = True
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+    contract_item = hir_text[item_start:end]
+    dup_hir = hir_text[:end] + " " + contract_item + hir_text[end:]
+    rc, rec = run_doc(dup_hir)
+    if rc != 2 or rec.get("issue") != "multiple_contracts":
+        raise AssertionError(f"multiple EVM contracts: expected multiple_contracts, got rc={rc} rec={rec}")
+
+    other_first_item = contract_item.replace('(string "evm")', '(string "other")')
+    mixed_hir = hir_text[:item_start] + other_first_item + " " + hir_text[item_start:]
+    proc = subprocess.run(
+        [str(plugin_bin), "emit", "-"],
+        input=(mixed_hir + "\n" + mir_text).encode("utf-8"),
+        capture_output=True,
+    )
+    if proc.returncode != 0 or len(proc.stdout) == 0:
+        raise AssertionError(
+            f"preceding non-EVM contract should be skipped: rc={proc.returncode} err={proc.stderr.decode('utf-8', 'replace')}"
+        )
+
+
 def main() -> int:
     # 1. Check strict zero-warning lowering.
     chk = subprocess.run([FABER, "check", "--lower", "--deny-warnings", str(EMITTER)], capture_output=True, text=True)
@@ -725,6 +808,10 @@ def main() -> int:
         # 6. Full @ contract { target = "evm" } ABI suite + 237 receipt transactions.
         tx_count = verify_contract_abi(plugin_bin)
         print(f"ok   contract_abi ({tx_count} receipt transactions + 12 exact ABI spot checks)")
+
+        # 7. Contract selection guards (target filtering, multiple contracts, declared fields).
+        verify_contract_selection_guards(plugin_bin)
+        print("ok   contract selection guards (non-EVM target, declared fields, multiple contracts)")
 
         print(
             f"\nALL PASSED: {len(raw_fixtures)} raw fixtures ({total_ok} calls, {total_rev} reverts), "

@@ -193,10 +193,15 @@ fn extract_interner(sexp.Tree htree, int artifact_id) → list<string> {
 
     if inode ≺ 0 then return table
 
-    let list<int> ks ← sexp.kids_of(htree, inode)
+    mut bool first ← true
 
-    for range 1 ‥ ks.length() let i {
-        table.append(unquote_string(htree, ks[i]))
+    for from sexp.kids_of(htree, inode) let kid {
+        if first {
+            first ← false
+            continue
+        }
+
+        table.append(unquote_string(htree, kid))
     }
 
     return table
@@ -210,10 +215,15 @@ fn extract_type_nodes(sexp.Tree htree, int artifact_id) → list<int> {
 
     if tnode ≺ 0 then return out
 
-    let list<int> ks ← sexp.kids_of(htree, tnode)
+    mut bool first ← true
 
-    for range 1 ‥ ks.length() let i {
-        out.append(ks[i])
+    for from sexp.kids_of(htree, tnode) let kid {
+        if first {
+            first ← false
+            continue
+        }
+
+        out.append(kid)
     }
 
     return out
@@ -361,10 +371,13 @@ fn struct_def_id(sexp.Tree htree, list<int> type_nodes, int ty_id) → int {
 fn has_annotation(sexp.Tree htree, int ann_list_node, string family_a, string family_b) → bool {
     if ann_list_node ≺ 0 or not sexp.is_list(htree, ann_list_node) then return false
 
-    let list<int> ks ← sexp.kids_of(htree, ann_list_node)
+    mut bool first ← true
 
-    for range 1 ‥ ks.length() let i {
-        let int anode ← ks[i]
+    for from sexp.kids_of(htree, ann_list_node) let anode {
+        if first {
+            first ← false
+            continue
+        }
 
         if head_sym(htree, anode) ≡ "annotation" {
             let list<int> aks ← sexp.kids_of(htree, anode)
@@ -375,6 +388,82 @@ fn has_annotation(sexp.Tree htree, int ann_list_node, string family_a, string fa
                 if fam ≡ family_a or fam ≡ family_b then return true
             }
         }
+    }
+
+    return false
+}
+
+fn field_matches_target(sexp.Tree htree, int fnode, string expected) → bool {
+    let list<int> fks ← sexp.kids_of(htree, fnode)
+
+    if fks.length() ≺ 3 then return false
+
+    let string fname ← unquote_string(htree, fks[1])
+
+    if fname ≢ "target" and fname ≢ "scopus" then return false
+
+    let string ptag ← head_sym(htree, fks[2])
+
+    if ptag ≢ "string" and ptag ≢ "symbol" then return false
+
+    let list<int> pks ← sexp.kids_of(htree, fks[2])
+
+    return pks.length() ≽ 2 and unquote_string(htree, pks[1]) ≡ expected
+}
+
+fn annotation_target_is(sexp.Tree htree, int anode, string expected) → bool {
+    let list<int> aks ← sexp.kids_of(htree, anode)
+
+    if aks.length() ≺ 3 then return false
+
+    let int fields_node ← aks[2]
+
+    if head_sym(htree, fields_node) ≢ "fields" then return false
+
+    mut bool matched ← false
+    mut bool first ← true
+
+    for from sexp.kids_of(htree, fields_node) let fnode {
+        if first {
+            first ← false
+            continue
+        }
+
+        if head_sym(htree, fnode) ≢ "field" then continue
+
+        if not field_matches_target(htree, fnode, expected) then return false
+
+        matched ← true
+    }
+
+    return matched
+}
+
+# Return `true` if `ann_list_node` carries `@ contract { target = "evm" }`
+# (or Latin `@ pactum { scopus = "evm" }`).
+@ public
+fn has_evm_contract_annotation(sexp.Tree htree, int ann_list_node) → bool {
+    if ann_list_node ≺ 0 or not sexp.is_list(htree, ann_list_node) then return false
+
+    mut bool first ← true
+
+    for from sexp.kids_of(htree, ann_list_node) let anode {
+        if first {
+            first ← false
+            continue
+        }
+
+        if head_sym(htree, anode) ≢ "annotation" then continue
+
+        let list<int> aks ← sexp.kids_of(htree, anode)
+
+        if aks.length() ≺ 3 then continue
+
+        let string fam ← unquote_string(htree, aks[1])
+
+        if fam ≢ "contract" and fam ≢ "pactum" then continue
+
+        if annotation_target_is(htree, anode, "evm") then return true
     }
 
     return false
