@@ -184,6 +184,8 @@ class ScanState {
         switch ktag {
             case "output" { self.io ← true }
             case "sink-into" { self.io ← true }
+            case "panic" { self.halts ← true }
+            case "assert" { self.halts ← true }
             case "binary" {
                 if ks.length() ≽ 4 and sexp.text(self.tree, ks[1]) ≡ "true-div" {
                     self.visit_true_div(ty_id, ks[2], ks[3])
