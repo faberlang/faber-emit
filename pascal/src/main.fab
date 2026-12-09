@@ -10,17 +10,37 @@ locale = "en"
 
 import from "norma:console"
 
-import from "norma:emitter"
-
 import from "norma:fs"
 
 import from "norma:process"
+
+import from "norma:sexp"
 
 import from "./fast_sexp"
 
 import from "./program"
 
 import from "./protocol"
+
+fn load_input(list<string> args) → fast_sexp.LoadResult {
+    if args.length() ≽ 2 and args[1] ≢ "-" {
+        let string path ← args[1]
+        mut string document ← ""
+
+        do {
+            document ← fs.read_file<string>(path)
+        }
+        catch err {
+            let _ ? ← err
+            protocol.write_refusal("refusal", "io", "pascal_io_error", "io", "failed to read §"(path))
+            process.exit_process(66)
+        }
+
+        return fast_sexp.parse_document_text(document)
+    }
+
+    return fast_sexp.parse_document_stdin()
+}
 
 main {
     let list<string> args ← process.argv()
@@ -49,42 +69,21 @@ main {
         process.exit_process(64)
     }
 
-    mut string document ← ""
-
-    if args.length() ≽ 2 and args[1] ≢ "-" {
-        let string path ← args[1]
-
-        do {
-            document ← fs.read_file<string>(path)
-        }
-        catch err {
-            let _ ? ← err
-            protocol.write_refusal("refusal", "io", "pascal_io_error", "io", "failed to read §"(path))
-            process.exit_process(66)
-        }
-    }
-    else {
-        document ← protocol.read_all_stdin()
-    }
-
-    mut string hir_section ← ""
-
-    do {
-        hir_section ← emitter.select_section(document, "hir")
-    }
-    catch err {
-        protocol.write_refusal("refusal", "section", "pascal_section_error", "hir-section", err)
-        process.exit_process(65)
-    }
-
-    let fast_sexp.ParseResult parsed ← fast_sexp.parse(hir_section)
+    let fast_sexp.LoadResult parsed ← load_input(args)
 
     if not parsed.ok {
-        protocol.write_refusal("refusal", "sexp", "pascal_sexp_error", "hir-sexp", parsed.err_msg)
+        if parsed.err_stage ≡ "section" {
+            protocol.write_refusal("refusal", "section", "pascal_section_error", "hir-section", parsed.err_msg)
+        }
+        else {
+            protocol.write_refusal("refusal", "sexp", "pascal_sexp_error", "hir-sexp", parsed.err_msg)
+        }
+
         process.exit_process(65)
     }
 
-    let program.EmitOutput res ← program.emit_hir_tree(parsed.tree)
+    let sexp.Tree tree ← parsed.tree
+    let program.EmitOutput res ← program.emit_hir_tree(tree)
 
     if not res.ok {
         let string cat ← when res.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"

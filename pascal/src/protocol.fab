@@ -48,22 +48,6 @@ fn capabilities_json() → string {
 }
 
 @ public
-fn read_all_stdin() → string {
-    mut list<string> lines ← []
-
-    for ∞ {
-        let string ∪ none next ← console.read_line()
-
-        if next is none then break
-
-        let string line ↤ next
-        lines.append(line + "\n")
-    }
-
-    return lines.join("")
-}
-
-@ public
 fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
     let string line ← «{"kind":§,"category":§,"issue":§,"target":"pascal","shape":§,"message":§}»(
         json_escape(kind),

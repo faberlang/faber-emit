@@ -20,7 +20,6 @@ Verifies:
    inline unsupported constructs.
 """
 
-import concurrent.futures
 import json
 import os
 import shutil
@@ -238,6 +237,44 @@ INLINE_REFUSALS = [
         "pascal_target_unsupported_not_yet",
         "set",
     ),
+    (
+        "order_panic_and_print",
+        (
+            "+++ toml\nlocale = \"en\"\n+++ faber\n"
+            "fn stop(int x) → int {\n"
+            "    if x ≺ 0 { panic \"neg\" }\n"
+            "    return x\n"
+            "}\n"
+            "fn noisy() → int {\n"
+            "    print \"noisy\"\n"
+            "    return 1\n"
+            "}\n"
+            "main {\n"
+            "    print stop(-1) + noisy()\n"
+            "}\n"
+        ),
+        "pascal_target_unsupported_not_yet",
+        "operand order is observable",
+    ),
+    (
+        "order_assert_and_print",
+        (
+            "+++ toml\nlocale = \"en\"\n+++ faber\n"
+            "fn guard_pos(int x) → int {\n"
+            "    assert x ≻ 0 panic \"non-positive\"\n"
+            "    return x\n"
+            "}\n"
+            "fn noisy() → int {\n"
+            "    print \"noisy\"\n"
+            "    return 1\n"
+            "}\n"
+            "main {\n"
+            "    print guard_pos(0) + noisy()\n"
+            "}\n"
+        ),
+        "pascal_target_unsupported_not_yet",
+        "operand order is observable",
+    ),
 ]
 
 
@@ -443,20 +480,14 @@ def main() -> int:
         run_fixtures = sorted((FIXTURES / "run").glob("*.fab"))
         reject_fixtures = sorted((FIXTURES / "reject").glob("*.fab")) + [FIXTURES / "list_sum.fab"]
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
-            fix_futs = [ex.submit(check_one_fixture, plugin_bin, work_dir, i, f) for i, f in enumerate(run_fixtures)]
-            inl_futs = [
-                ex.submit(check_one_inline_exec, plugin_bin, work_dir, i, n, s)
-                for i, (n, s) in enumerate(INLINE_EXECUTABLES)
-            ]
-            rej_futs = [ex.submit(check_one_refusal_fixture, plugin_bin, f) for f in reject_fixtures]
-            irej_futs = [
-                ex.submit(check_one_inline_refusal, plugin_bin, work_dir, n, s, iss, shp)
-                for (n, s, iss, shp) in INLINE_REFUSALS
-            ]
-
-            for fut in fix_futs + inl_futs + rej_futs + irej_futs:
-                print(fut.result())
+        for i, f in enumerate(run_fixtures):
+            print(check_one_fixture(plugin_bin, work_dir, i, f))
+        for i, (n, s) in enumerate(INLINE_EXECUTABLES):
+            print(check_one_inline_exec(plugin_bin, work_dir, i, n, s))
+        for f in reject_fixtures:
+            print(check_one_refusal_fixture(plugin_bin, f))
+        for (n, s, iss, shp) in INLINE_REFUSALS:
+            print(check_one_inline_refusal(plugin_bin, work_dir, n, s, iss, shp))
 
         print(
             f"\nALL PASSED: golden loop_and_recursion.pas, {len(run_fixtures)} fixture + "
