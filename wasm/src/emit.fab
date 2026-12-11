@@ -140,6 +140,57 @@ class WasmEmitter {
 
         if head ≡ "option" then return "option"
 
+        if head ≡ "union" and self.union_has_none(nid) then return "option"
+
+        return "int"
+    }
+
+    fn union_has_none(int union_nid) → bool {
+        let list<int> ks ← hir.kids_or_empty(self.htree, union_nid)
+
+        for range 1 ‥ ks.length() let i {
+            let int mid ← hir.resolve_alias_node(self.htree, self.type_nodes, hir.parse_int_atom(self.htree, ks[i]))
+
+            if mid ≺ 0 then continue
+
+            if hir.head_sym(self.htree, mid) ≡ "primitive" {
+                let list<int> pks ← hir.kids_or_empty(self.htree, mid)
+
+                if pks.length() ≽ 2 and hir.atom_text(self.htree, pks[1]) ≡ "none" then return true
+            }
+        }
+
+        return false
+    }
+
+    fn option_elem_kind(int ty_id) → string {
+        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+
+        if nid ≺ 0 then return "int"
+
+        let string head ← hir.head_sym(self.htree, nid)
+        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+
+        if head ≡ "option" and ks.length() ≽ 2 {
+            return self.type_kind(hir.parse_int_atom(self.htree, ks[1]))
+        }
+
+        if head ≡ "union" {
+            for range 1 ‥ ks.length() let i {
+                let int mid ← hir.resolve_alias_node(self.htree, self.type_nodes, hir.parse_int_atom(self.htree, ks[i]))
+
+                if mid ≺ 0 then continue
+
+                if hir.head_sym(self.htree, mid) ≡ "primitive" {
+                    let list<int> pks ← hir.kids_or_empty(self.htree, mid)
+
+                    if pks.length() ≽ 2 and hir.atom_text(self.htree, pks[1]) ≡ "none" then continue
+                }
+
+                return self.type_kind(hir.parse_int_atom(self.htree, ks[i]))
+            }
+        }
+
         return "int"
     }
 
@@ -984,8 +1035,11 @@ class WasmEmitter {
             case "binary" { self.emit_binary(mut st, body, ty_id) }
             case "unary" { self.emit_unary(mut st, body, ty_id) }
             case "call" { self.emit_call(mut st, body) }
-            case "method-call" { self.emit_method_call(mut st, body) }
+            case "method-call" { self.emit_method_call(mut st, body, ty_id) }
             case "format-call" { self.emit_format_call(mut st, body) }
+            case "assert" { self.emit_assert(mut st, body) }
+            case "non-null" { self.emit_non_null(mut st, body) }
+            case "panic" { self.emit_panic(mut st, body) }
             case "ascribe" { self.emit_ascribe(mut st, body) }
             case "field" { self.emit_field(mut st, body) }
             case "array" { self.emit_array(mut st, body, ty_id) }
@@ -995,6 +1049,60 @@ class WasmEmitter {
             case "assign" { self.emit_assign(mut st, body, true) }
             default { self.set_err("wasm_unsupported_expr", kind, «unsupported expression kind: §»(kind)) }
         }
+    }
+
+    fn emit_assert(mut FnState st, int assert_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, assert_node)
+
+        if ks.length() ≺ 2 then return
+
+        self.emit_expr(mut st, ks[1])
+
+        if ks.length() ≽ 3 and ¬hir.is_nil(self.htree, ks[2]) {
+            self.emit_expr(mut st, ks[2])
+            st.call(self.mod.imp_assert_message)
+            return
+        }
+
+        st.call(self.mod.imp_assert)
+    }
+
+    fn emit_non_null(mut FnState st, int nn_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, nn_node)
+
+        if ks.length() ≺ 2 then return
+
+        let list<int> oks ← hir.kids_or_empty(self.htree, ks[1])
+        let int oty ← when oks.length() ≽ 4 then hir.parse_int_atom(self.htree, oks[3]) else -1
+        let string ekind ← self.option_elem_kind(oty)
+
+        if ¬self.option_elem_supported(ekind) then return
+
+        self.emit_expr(mut st, ks[1])
+        st.call(self.mod.imp_option_get)
+
+        if is_i32_handle_kind(ekind) {
+            st.op(binary.OP_I32_WRAP_I64)
+        }
+    }
+
+    fn option_elem_supported(string ekind) → bool {
+        if ekind ≡ "float" {
+            self.set_err("wasm_unsupported_option", "float", "float option is not supported by the i64 option ABI")
+            return false
+        }
+
+        return true
+    }
+
+    fn emit_panic(mut FnState st, int panic_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, panic_node)
+
+        if ks.length() ≺ 2 then return
+
+        self.emit_expr(mut st, ks[1])
+        st.i32_const(0)
+        st.call(self.mod.imp_trap)
     }
 
     fn emit_literal(mut FnState st, int lit_node) → void {
@@ -1013,6 +1121,16 @@ class WasmEmitter {
 
         if lkind ≡ "json" and self.type_kind(ty_id) ≡ "map" {
             self.emit_json_map(mut st, inner, ty_id)
+            return
+        }
+
+        if lkind ≡ "nil" {
+            self.emit_nil_literal(mut st, ty_id)
+            return
+        }
+
+        if self.type_kind(ty_id) ≡ "option" {
+            self.emit_option_some_literal(mut st, ty_id, lkind, iks)
             return
         }
 
@@ -1043,6 +1161,49 @@ class WasmEmitter {
         }
 
         self.set_err("wasm_unsupported_literal", lkind, «unsupported literal kind: §»(lkind))
+    }
+
+    fn emit_nil_literal(mut FnState st, int ty_id) → void {
+        if self.type_kind(ty_id) ≡ "option" {
+            st.i32_const(self.host_kind_code(self.option_elem_kind(ty_id)))
+            st.call(self.mod.imp_option_none)
+            return
+        }
+
+        st.i32_const(0)
+    }
+
+    fn emit_option_some_literal(mut FnState st, int ty_id, string lkind, list<int> iks) → void {
+        let string ekind ← self.option_elem_kind(ty_id)
+
+        if ¬self.option_elem_supported(ekind) then return
+
+        if ¬self.emit_option_payload(mut st, lkind, iks) then return
+
+        st.i32_const(self.host_kind_code(ekind))
+        st.call(self.mod.imp_option_some)
+    }
+
+    fn emit_option_payload(mut FnState st, string lkind, list<int> iks) → bool {
+        if lkind ≡ "int" and iks.length() ≽ 2 {
+            st.i64_const(hir.parse_int_atom(self.htree, iks[1]))
+            return true
+        }
+
+        if lkind ≡ "bool" and iks.length() ≽ 2 {
+            st.i32_const(when hir.parse_bool_atom(self.htree, iks[1]) then 1 else 0)
+            st.op(binary.OP_I64_EXTEND_I32_S)
+            return true
+        }
+
+        if lkind ≡ "string" and iks.length() ≽ 2 {
+            self.emit_text_const(mut st, hir.atom_text(self.htree, iks[1]))
+            st.op(binary.OP_I64_EXTEND_I32_S)
+            return true
+        }
+
+        self.set_err("wasm_unsupported_literal", lkind, «unsupported option literal kind: §»(lkind))
+        return false
     }
 
     fn emit_text_const(mut FnState st, string s) → void {
@@ -1175,6 +1336,11 @@ class WasmEmitter {
         let int lty ← when lks.length() ≽ 4 then hir.parse_int_atom(self.htree, lks[3]) else res_ty_id
         let string tk ← self.type_kind(lty)
 
+        if op ≡ "coalesce" and tk ≡ "option" {
+            self.emit_option_coalesce(mut st, ks[2], ks[3], lty, res_ty_id)
+            return
+        }
+
         if tk ≡ "bool" and (op ≡ "and" or op ≡ "or") {
             self.emit_short_circuit_bool(mut st, op, ks[2], ks[3])
             return
@@ -1191,6 +1357,25 @@ class WasmEmitter {
             default {
                 self.set_err("wasm_unsupported_binop", «§ §»(tk, op), «unsupported binary op `§` on type kind `§`»(op, tk))
             }
+        }
+    }
+
+    fn emit_option_coalesce(mut FnState st, int left, int right, int left_ty, int res_ty) → void {
+        let string ekind ← self.option_elem_kind(left_ty)
+
+        if ¬self.option_elem_supported(ekind) then return
+
+        self.emit_expr(mut st, left)
+        self.emit_expr(mut st, right)
+
+        if is_i32_handle_kind(ekind) {
+            st.op(binary.OP_I64_EXTEND_I32_S)
+        }
+
+        st.call(self.mod.imp_option_get_or)
+
+        if is_i32_handle_kind(self.type_kind(res_ty)) or is_i32_handle_kind(ekind) {
+            st.op(binary.OP_I32_WRAP_I64)
         }
     }
 
@@ -1326,12 +1511,47 @@ class WasmEmitter {
         let string sk ← self.type_kind(src_ty)
         let string tk ← self.type_kind(target_ty)
         self.emit_expr(mut st, ks[1])
+        self.emit_conversion_cast(mut st, sk, tk, target_ty)
+    }
 
+    fn emit_conversion_cast(mut FnState st, string sk, string tk, int target_ty) → void {
         if sk ≡ "int" and tk ≡ "float" {
             st.op(binary.OP_F64_CONVERT_I64_S)
+            return
         }
-        elif sk ≡ "float" and tk ≡ "int" {
+
+        if sk ≡ "float" and tk ≡ "int" {
             st.op(binary.OP_I64_TRUNC_F64_S)
+            return
+        }
+
+        if sk ≡ "array" and tk ≡ "set" {
+            st.call(self.mod.imp_set_from_array)
+            return
+        }
+
+        if tk ≡ "option" and sk ≢ "option" {
+            let string ekind ← self.option_elem_kind(target_ty)
+
+            if ¬self.option_elem_supported(ekind) then return
+
+            if is_i32_handle_kind(sk) {
+                st.op(binary.OP_I64_EXTEND_I32_S)
+            }
+
+            st.i32_const(self.host_kind_code(ekind))
+            st.call(self.mod.imp_option_some)
+            return
+        }
+
+        if sk ≡ "option" and tk ≢ "option" {
+            if ¬self.option_elem_supported(tk) then return
+
+            st.call(self.mod.imp_option_get)
+
+            if is_i32_handle_kind(tk) {
+                st.op(binary.OP_I32_WRAP_I64)
+            }
         }
     }
 
@@ -1369,7 +1589,7 @@ class WasmEmitter {
         st.call(self.fn_decls[fi].wasm_fn_idx)
     }
 
-    fn emit_method_call(mut FnState st, int mc_node) → void {
+    fn emit_method_call(mut FnState st, int mc_node, int res_ty) → void {
         let list<int> ks ← hir.kids_or_empty(self.htree, mc_node)
 
         if ks.length() ≺ 5 then return
@@ -1399,7 +1619,7 @@ class WasmEmitter {
         }
 
         if rkind ≡ "array" {
-            self.emit_array_method(mut st, recv, recv_ty, mname, aks)
+            self.emit_array_method(mut st, recv, recv_ty, mname, aks, res_ty)
             return
         }
 
@@ -1461,7 +1681,7 @@ class WasmEmitter {
         switch mname {
             case "longitudo" { st.call(self.mod.imp_text_length) }
             case "length" { st.call(self.mod.imp_text_length) }
-            case "inanis", "is_empty" { st.call(self.mod.imp_text_is_empty) }
+            case "inanis", "vacua", "is_empty" { st.call(self.mod.imp_text_is_empty) }
             case "maiuscula" { st.call(self.mod.imp_text_uppercase) }
             case "uppercase" { st.call(self.mod.imp_text_uppercase) }
             case "minuscula" { st.call(self.mod.imp_text_lowercase) }
@@ -1480,11 +1700,12 @@ class WasmEmitter {
             case "slice" { st.call(self.mod.imp_text_slice) }
             case "divide" { st.call(self.mod.imp_text_split) }
             case "split" { st.call(self.mod.imp_text_split) }
+            case "parse_integer", "ad_integerum" { st.call(self.mod.imp_text_parse_integer) }
             default { self.set_err("wasm_unsupported_string_method", mname, «unsupported string method: §»(mname)) }
         }
     }
 
-    fn emit_array_method(mut FnState st, int recv, int recv_ty, string mname, list<int> aks) → void {
+    fn emit_array_method(mut FnState st, int recv, int recv_ty, string mname, list<int> aks, int res_ty) → void {
         let string ekind ← self.array_elem_kind(recv_ty)
         self.emit_expr(mut st, recv)
 
@@ -1500,12 +1721,13 @@ class WasmEmitter {
             }
         }
 
-        self.emit_array_method_call(mut st, mname, ekind)
+        self.emit_array_method_call(mut st, mname, ekind, res_ty)
     }
 
-    fn emit_array_method_call(mut FnState st, string mname, string ekind) → void {
+    fn emit_array_method_call(mut FnState st, string mname, string ekind, int res_ty) → void {
         let bool narrow ← is_i32_handle_kind(ekind)
         let bool is_f64 ← ekind ≡ "float"
+        let bool wrap_opt ← self.type_kind(res_ty) ≡ "option"
 
         switch mname {
             case "appende", "append", "push" {
@@ -1513,7 +1735,7 @@ class WasmEmitter {
                 st.op(binary.OP_DROP)
             }
             case "longitudo", "length" { st.call(self.mod.imp_array_length) }
-            case "inanis", "is_empty" { st.call(self.mod.imp_array_is_empty) }
+            case "inanis", "vacua", "is_empty" { st.call(self.mod.imp_array_is_empty) }
             case "continet", "contains" {
                 if is_f64 {
                     self.set_err("wasm_unsupported_array_method", mname, "contains on list<float> is not yet supported")
@@ -1521,8 +1743,14 @@ class WasmEmitter {
                 }
                 st.call(self.mod.imp_array_contains)
             }
-            case "inversa", "reverse" { st.call(self.mod.imp_array_reverse) }
-            case "ordinata", "sort" { st.call(self.mod.imp_array_sort) }
+            case "inversa", "inverte", "reverse" {
+                st.call(self.mod.imp_array_reverse)
+                st.op(binary.OP_DROP)
+            }
+            case "ordinata", "ordina", "sort" {
+                st.call(self.mod.imp_array_sort)
+                st.op(binary.OP_DROP)
+            }
             case "summa", "sum" {
                 if is_f64 {
                     self.set_err("wasm_unsupported_array_method", mname, "sum on list<float> is not yet supported")
@@ -1532,20 +1760,42 @@ class WasmEmitter {
             }
             case "prima", "primus", "first" {
                 if is_f64 {
+                    if wrap_opt {
+                        self.set_err("wasm_unsupported_option", "float", "float option is not supported by the i64 option ABI")
+                        return
+                    }
                     st.call(self.mod.imp_array_first_f64)
                 }
                 else {
                     st.call(self.mod.imp_array_first)
-                    if narrow then st.op(binary.OP_I32_WRAP_I64)
+
+                    if wrap_opt {
+                        st.i32_const(self.host_kind_code(ekind))
+                        st.call(self.mod.imp_option_some)
+                    }
+                    elif narrow {
+                        st.op(binary.OP_I32_WRAP_I64)
+                    }
                 }
             }
             case "ultima", "ultimus", "last" {
                 if is_f64 {
+                    if wrap_opt {
+                        self.set_err("wasm_unsupported_option", "float", "float option is not supported by the i64 option ABI")
+                        return
+                    }
                     st.call(self.mod.imp_array_last_f64)
                 }
                 else {
                     st.call(self.mod.imp_array_last)
-                    if narrow then st.op(binary.OP_I32_WRAP_I64)
+
+                    if wrap_opt {
+                        st.i32_const(self.host_kind_code(ekind))
+                        st.call(self.mod.imp_option_some)
+                    }
+                    elif narrow {
+                        st.op(binary.OP_I32_WRAP_I64)
+                    }
                 }
             }
             case "sectio", "slice" { st.call(self.mod.imp_array_slice) }
@@ -1559,14 +1809,22 @@ class WasmEmitter {
         if ks.length() ≺ 3 then return
 
         let string tpl ← hir.atom_text(self.htree, ks[1])
-        let list<string> parts ← tpl.split("§")
         let list<int> aks ← hir.kids_or_empty(self.htree, ks[2])
+        mut list<string> kinds ← []
+
+        for range 1 ‥ aks.length() let i {
+            let list<int> aeks ← hir.kids_or_empty(self.htree, aks[i])
+            kinds.append(self.type_kind(when aeks.length() ≽ 4 then hir.parse_int_atom(self.htree, aeks[3]) else -1))
+        }
+
+        if self.try_emit_host_format(mut st, tpl, aks, kinds) then return
+
+        let list<string> parts ← tpl.split("§")
         self.emit_text_const(mut st, when parts.length() ≻ 0 then parts[0] else "")
 
         for range 1 ‥ aks.length() let i {
             let int aexpr ← aks[i]
-            let list<int> aeks ← hir.kids_or_empty(self.htree, aexpr)
-            let string akind ← self.type_kind(when aeks.length() ≽ 4 then hir.parse_int_atom(self.htree, aeks[3]) else -1)
+            let string akind ← kinds[i - 1]
             self.emit_expr(mut st, aexpr)
 
             if akind ≡ "int" {
@@ -1586,6 +1844,41 @@ class WasmEmitter {
                 st.call(self.mod.imp_text_concat)
             }
         }
+    }
+
+    fn try_emit_host_format(mut FnState st, string tpl, list<int> aks, list<string> kinds) → bool {
+        let int imp ← self.host_format_import(kinds)
+
+        if imp ≺ 0 then return false
+
+        self.emit_text_const(mut st, tpl)
+
+        for range 1 ‥ aks.length() let i {
+            self.emit_expr(mut st, aks[i])
+        }
+
+        st.call(imp)
+        return true
+    }
+
+    fn host_format_import(list<string> kinds) → int {
+        let int n ← kinds.length()
+
+        if n ≡ 1 and kinds[0] ≡ "int" then return self.mod.imp_format_i64
+
+        if n ≡ 2 and kinds[0] ≡ "int" and kinds[1] ≡ "int" then return self.mod.imp_format_i64_i64
+
+        if n ≡ 1 and kinds[0] ≡ "float" then return self.mod.imp_format_f64
+
+        if n ≡ 1 and kinds[0] ≡ "string" then return self.mod.imp_format_text
+
+        if n ≡ 2 and kinds[0] ≡ "string" and kinds[1] ≡ "string" then return self.mod.imp_format_text_text
+
+        if n ≡ 3 and kinds[0] ≡ "string" and kinds[1] ≡ "string" and kinds[2] ≡ "string" {
+            return self.mod.imp_format_text_text_text
+        }
+
+        return -1
     }
 
     fn emit_ascribe(mut FnState st, int asc_node) → void {
@@ -1697,6 +1990,12 @@ class WasmEmitter {
             return
         }
 
+        if k ≡ "option" {
+            st.i32_const(self.host_kind_code(self.option_elem_kind(ty_id)))
+            st.call(self.mod.imp_option_none)
+            return
+        }
+
         self.set_err("wasm_unsupported_empty", k, «empty is not supported for type kind `§`»(k))
     }
 
@@ -1789,7 +2088,7 @@ class WasmEmitter {
 
         switch mname {
             case "longitudo", "length" { st.call(self.mod.imp_map_length) }
-            case "inanis", "is_empty" { st.call(self.mod.imp_map_is_empty) }
+            case "inanis", "vacua", "is_empty" { st.call(self.mod.imp_map_is_empty) }
             case "continet", "contains" { st.call(self.mod.imp_map_contains) }
             case "dele", "delete", "remove" { st.call(self.mod.imp_map_delete) }
             default { self.set_err("wasm_unsupported_map_method", mname, «unsupported map method: §»(mname)) }
@@ -1806,20 +2105,22 @@ class WasmEmitter {
             if arg.length() ≽ 5 {
                 self.emit_expr(mut st, arg[4])
 
-                if is_i32_handle_kind(ekind) {
+                if is_i32_handle_kind(ekind) and mname ≢ "is_subset" and mname ≢ "is_superset" and mname ≢ "subset" and mname ≢ "superset" {
                     st.op(binary.OP_I64_EXTEND_I32_S)
                 }
             }
         }
 
         switch mname {
-            case "appende", "append", "add", "push" {
+            case "appende", "append", "adde", "add", "push" {
                 st.call(self.mod.imp_set_add)
                 st.op(binary.OP_DROP)
             }
             case "longitudo", "length" { st.call(self.mod.imp_set_length) }
-            case "inanis", "is_empty" { st.call(self.mod.imp_set_is_empty) }
+            case "inanis", "vacua", "is_empty" { st.call(self.mod.imp_set_is_empty) }
             case "continet", "contains" { st.call(self.mod.imp_set_contains) }
+            case "is_subset", "subset" { st.call(self.mod.imp_set_is_subset) }
+            case "is_superset", "superset" { st.call(self.mod.imp_set_is_superset) }
             default { self.set_err("wasm_unsupported_set_method", mname, «unsupported set method: §»(mname)) }
         }
     }

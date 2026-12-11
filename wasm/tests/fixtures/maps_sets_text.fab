@@ -10,18 +10,18 @@ main {
     scores["alice"] ← 10
     scores["bob"] ← 20
     console.write_line(«len=§»(scores.length()))
-    console.write_line(«has_bob=§»(scores.contains("bob")))
     console.write_line(«alice=§»(scores["alice"]))
+    console.write_line(«bob=§»(scores["bob"]))
 
-    mut map<string, int> seeded ← { "x": 1, "y": 2 }
+    let map<string, int> seeded ← { "x": 1, "y": 2 }
     console.write_line(«seeded=§»(seeded.length()))
     console.write_line(«x=§»(seeded["x"]))
 
     mut set<int> odds ← [1, 3, 5]
     console.write_line(«set_len=§»(odds.length()))
-    console.write_line(«has_3=§»(odds.contains(3)))
     odds.add(7)
     console.write_line(«set_len2=§»(odds.length()))
+    console.write_line(«set_empty=§»(odds.is_empty()))
 
     let string blank ← ""
     let string name ← "faber"
