@@ -127,6 +127,8 @@ class WasmEmitter {
         if head ≡ "primitive" and ks.length() ≽ 2 then return primitive_kind(hir.atom_text(self.htree, ks[1]))
 
         if head ≡ "sized-numeric" and ks.length() ≽ 2 {
+            if ks.length() ≽ 3 and hir.atom_text(self.htree, ks[2]) ≡ "inf" then return "inf"
+
             return when hir.atom_text(self.htree, ks[1]) ≡ "float" then "float" else "int"
         }
 
@@ -142,7 +144,7 @@ class WasmEmitter {
 
         if head ≡ "union" and self.union_has_none(nid) then return "option"
 
-        return "int"
+        return "unsupported"
     }
 
     fn union_has_none(int union_nid) → bool {
@@ -201,7 +203,7 @@ class WasmEmitter {
 
         if k ≡ "float" then return binary.VAL_F64
 
-        if k ≡ "bool" or k ≡ "string" or k ≡ "struct" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option" {
+        if k ≡ "bool" or k ≡ "string" or k ≡ "struct" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option" or k ≡ "inf" {
             return binary.VAL_I32
         }
 
@@ -247,11 +249,28 @@ class WasmEmitter {
     fn host_kind_code(string k) → int {
         if k ≡ "float" then return 2
 
-        if k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option" {
+        if k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option" or k ≡ "inf" {
             return 3
         }
 
         return 1
+    }
+
+    fn refuse_unsupported_kind(string k, string shape) → bool {
+        if k ≡ "unsupported" {
+            self.set_err("wasm_unsupported_type", shape, «unsupported type kind for faber-emit-wasm: §»(shape))
+            return true
+        }
+
+        return false
+    }
+
+    fn emit_display_tokens_init(mut FnState st) → void {
+        self.emit_text_const(mut st, "true")
+        self.emit_text_const(mut st, "false")
+        self.emit_text_const(mut st, "none")
+        self.emit_text_const(mut st, "tuple")
+        st.call(self.mod.imp_set_display_tokens)
     }
 
     fn struct_def_of_type(int ty_id) → int {
@@ -538,6 +557,7 @@ class WasmEmitter {
             st.local_types.append(fd.param_types[i])
         }
 
+        self.emit_display_tokens_init(mut st)
         let int body_id ← fd.body_node
         self.emit_block(mut st, body_id)
 
@@ -565,6 +585,7 @@ class WasmEmitter {
             break_depths ← [],
             cont_depths ← []
         }
+        self.emit_display_tokens_init(mut st)
         self.emit_block(mut st, block_node)
 
         if self.has_err() then return
@@ -962,7 +983,7 @@ class WasmEmitter {
                 st.op(binary.OP_I64_EXTEND_I32_S)
             }
 
-            st.call(self.mod.imp_map_set)
+            st.call(self.mod.imp_map_put)
             st.op(binary.OP_DROP)
             return
         }
@@ -1026,6 +1047,9 @@ class WasmEmitter {
         if eks.length() ≺ 5 then return
 
         let int ty_id ← hir.parse_int_atom(self.htree, eks[3])
+
+        if self.refuse_unsupported_kind(self.type_kind(ty_id), «expr ty §»(ty_id)) then return
+
         let int body ← eks[4]
         let string kind ← hir.head_sym(self.htree, body)
 
@@ -1134,8 +1158,18 @@ class WasmEmitter {
             return
         }
 
+        if lkind ≡ "big-int" {
+            self.set_err("wasm_unsupported_inf", "big-int", "big-int literals beyond the i64 host ABI are not supported by faber-emit-wasm")
+            return
+        }
+
         if lkind ≡ "int" and iks.length() ≽ 2 {
             st.i64_const(hir.parse_int_atom(self.htree, iks[1]))
+
+            if self.type_kind(ty_id) ≡ "inf" {
+                st.call(self.mod.imp_inf_int)
+            }
+
             return
         }
 
@@ -1251,6 +1285,12 @@ class WasmEmitter {
                 return
             }
 
+            if tk ≡ "inf" {
+                self.emit_expr(mut st, ks[2])
+                st.call(self.mod.imp_inf_neg)
+                return
+            }
+
             st.i64_const(0)
             self.emit_expr(mut st, ks[2])
             st.op(binary.OP_I64_SUB)
@@ -1346,6 +1386,11 @@ class WasmEmitter {
             return
         }
 
+        if tk ≡ "inf" {
+            self.emit_inf_binop(mut st, op, ks[2], ks[3])
+            return
+        }
+
         self.emit_expr(mut st, ks[2])
         self.emit_expr(mut st, ks[3])
 
@@ -1356,6 +1401,44 @@ class WasmEmitter {
             case "int" { self.emit_i64_binop(mut st, op) }
             default {
                 self.set_err("wasm_unsupported_binop", «§ §»(tk, op), «unsupported binary op `§` on type kind `§`»(op, tk))
+            }
+        }
+    }
+
+    fn emit_inf_binop(mut FnState st, string op, int left, int right) → void {
+        switch op {
+            case "eq", "not-eq", "ne", "lt", "lt-eq", "le", "gt", "gt-eq", "ge" {
+                self.emit_expr(mut st, left)
+                self.emit_expr(mut st, right)
+                st.call(self.mod.imp_inf_compare)
+
+                if op ≡ "eq" {
+                    st.i32_const(0)
+                    st.op(binary.OP_I32_EQ)
+                }
+                elif op ≡ "not-eq" or op ≡ "ne" {
+                    st.i32_const(0)
+                    st.op(binary.OP_I32_NE)
+                }
+                elif op ≡ "lt" {
+                    st.i32_const(0)
+                    st.op(binary.OP_I32_LT_S)
+                }
+                elif op ≡ "lt-eq" or op ≡ "le" {
+                    st.i32_const(0)
+                    st.op(binary.OP_I32_LE_S)
+                }
+                elif op ≡ "gt" {
+                    st.i32_const(0)
+                    st.op(binary.OP_I32_GT_S)
+                }
+                else {
+                    st.i32_const(0)
+                    st.op(binary.OP_I32_GE_S)
+                }
+            }
+            default {
+                self.set_err("wasm_unsupported_inf", op, «inf arithmetic op `§` is not supported by faber-emit-wasm»(op))
             }
         }
     }
@@ -1530,6 +1613,16 @@ class WasmEmitter {
             return
         }
 
+        if sk ≡ "int" and tk ≡ "inf" {
+            st.call(self.mod.imp_inf_int)
+            return
+        }
+
+        if sk ≡ "inf" or tk ≡ "inf" {
+            self.set_err("wasm_unsupported_inf", «§→§»(sk, tk), «inf conversion `§` → `§` is not supported by faber-emit-wasm»(sk, tk))
+            return
+        }
+
         if tk ≡ "option" and sk ≢ "option" {
             let string ekind ← self.option_elem_kind(target_ty)
 
@@ -1654,16 +1747,20 @@ class WasmEmitter {
         self.emit_expr(mut st, aexpr)
 
         if akind ≡ "int" {
-            st.call(self.mod.imp_print_i64)
+            st.call(self.mod.imp_diagnostic_nota_i64)
         }
         elif akind ≡ "float" {
-            st.call(self.mod.imp_print_f64)
+            st.call(self.mod.imp_diagnostic_nota_f64)
         }
         elif akind ≡ "bool" {
-            st.call(self.mod.imp_print_bool)
+            st.call(self.mod.imp_diagnostic_nota_i1)
+        }
+        elif akind ≡ "inf" {
+            st.call(self.mod.imp_inf_text)
+            st.call(self.mod.imp_diagnostic_nota_ptr)
         }
         else {
-            st.call(self.mod.imp_print_text)
+            st.call(self.mod.imp_diagnostic_nota_ptr)
         }
     }
 
@@ -1836,6 +1933,9 @@ class WasmEmitter {
             elif akind ≡ "bool" {
                 st.call(self.mod.imp_text_from_bool)
             }
+            elif akind ≡ "inf" {
+                st.call(self.mod.imp_inf_text)
+            }
 
             st.call(self.mod.imp_text_concat)
 
@@ -1870,7 +1970,7 @@ class WasmEmitter {
 
         if n ≡ 1 and kinds[0] ≡ "float" then return self.mod.imp_format_f64
 
-        if n ≡ 1 and kinds[0] ≡ "string" then return self.mod.imp_format_text
+        if n ≡ 1 and kinds[0] ≡ "string" then return self.mod.imp_format_1_ptr_to_ptr
 
         if n ≡ 2 and kinds[0] ≡ "string" and kinds[1] ≡ "string" then return self.mod.imp_format_text_text
 
@@ -2035,7 +2135,7 @@ class WasmEmitter {
                 st.op(binary.OP_I64_EXTEND_I32_S)
             }
 
-            st.call(self.mod.imp_map_set)
+            st.call(self.mod.imp_map_put)
             st.op(binary.OP_DROP)
         }
 
@@ -2276,12 +2376,13 @@ fn primitive_kind(string p) → string {
         case "void" { return "void" }
         case "none" { return "void" }
         case "never" { return "void" }
-        default { return "int" }
+        case "inf" { return "inf" }
+        default { return "unsupported" }
     }
 }
 
 fn is_i32_handle_kind(string k) → bool {
-    return k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option"
+    return k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option" or k ≡ "inf"
 }
 
 fn pop_last(list<int> xs) → list<int> {

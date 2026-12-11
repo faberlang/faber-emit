@@ -62,6 +62,7 @@ def test_fixtures_parity():
             "list_text_slice",
             "maps_sets_text",
             "option_format_assert",
+            "leftovers_inf_diag",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
@@ -93,6 +94,8 @@ def test_refusal():
         ("reject_union", "wasm_unsupported_item"),
         ("reject_record_eq", "wasm_unsupported_binop"),
         ("reject_float_option", "wasm_unsupported_option"),
+        ("reject_inf_bigint", "wasm_unsupported_inf"),
+        ("reject_inf_arith", "wasm_unsupported_inf"),
     ]:
         fab = FIX_DIR / f"{name}.fab"
         hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
@@ -182,6 +185,12 @@ console.log("[PASS] browser seams (7/7 under tela & web) + fail-closed unknown i
     print(r.stdout.strip())
 
 
+# Host rows intentionally never admitted by emit (device/memory specialized).
+HOST_ONLY_ALLOWLIST = {
+    "__faber_rt_v1_f64_slice_write",
+}
+
+
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
     builder = (WASM_DIR / "src" / "module_builder.fab").read_text()
@@ -191,9 +200,17 @@ def test_host_emit_import_contract():
     admitted = sorted(set(re.findall(r'"(__faber_rt_v1_[A-Za-z0-9_]+)"', builder)))
     implemented = set(re.findall(r"(__faber_rt_v1_[A-Za-z0-9_]+)\s*\(", host))
     missing = [s for s in admitted if s not in implemented]
+    host_only = sorted(s for s in implemented if s not in admitted)
+    unexpected_host_only = [s for s in host_only if s not in HOST_ONLY_ALLOWLIST]
     assert admitted, "no emit-admitted faber_rt_v1 imports found in module_builder.fab"
     assert not missing, f"host missing emit-admitted imports: {missing}"
-    print(f"[PASS] host↔emit contract: {len(admitted)} registered __faber_rt_v1_* rows present on core.mjs")
+    assert not unexpected_host_only, (
+        f"host-only rows not on allowlist (admit or document): {unexpected_host_only}"
+    )
+    print(
+        f"[PASS] host↔emit contract: {len(admitted)} admitted, "
+        f"{len(host_only)} host-only allowlisted ({', '.join(host_only) or 'none'})"
+    )
 
 
 if __name__ == "__main__":
