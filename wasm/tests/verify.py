@@ -96,6 +96,7 @@ def test_refusal():
         ("reject_float_option", "wasm_unsupported_option"),
         ("reject_inf_bigint", "wasm_unsupported_inf"),
         ("reject_inf_arith", "wasm_unsupported_inf"),
+        ("reject_unsupported_type", "wasm_unsupported_type"),
     ]:
         fab = FIX_DIR / f"{name}.fab"
         hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)

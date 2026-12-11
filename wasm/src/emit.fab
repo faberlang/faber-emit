@@ -479,8 +479,12 @@ class WasmEmitter {
 
             if fk.length() ≺ 4 then continue
 
+            let int fty_id ← hir.parse_int_atom(self.htree, fk[3])
+
+            if self.refuse_unsupported_kind(self.type_kind(fty_id), «struct field ty §»(fty_id)) then return
+
             fnames.append(hir.atom_text(self.htree, fk[2]))
-            ftypes.append(self.wasm_val_type(hir.parse_int_atom(self.htree, fk[3])))
+            ftypes.append(self.wasm_val_type(fty_id))
         }
 
         self.mod.register_struct(def_id, name, fnames, ftypes)
@@ -511,11 +515,18 @@ class WasmEmitter {
 
             if pk.length() ≺ 4 then continue
 
+            let int pty_id ← hir.parse_int_atom(self.htree, pk[3])
+
+            if self.refuse_unsupported_kind(self.type_kind(pty_id), «param ty §»(pty_id)) then return
+
             pdefs.append(hir.decode_def_id(self.htree, pk[1]))
-            ptypes.append(self.wasm_val_type(hir.parse_int_atom(self.htree, pk[3])))
+            ptypes.append(self.wasm_val_type(pty_id))
         }
 
         let int ret_ty_id ← hir.parse_int_atom(self.htree, ks[5])
+
+        if self.refuse_unsupported_kind(self.type_kind(ret_ty_id), «return ty §»(ret_ty_id)) then return
+
         let int ret_wty ← self.wasm_val_type(ret_ty_id)
         mut list<int> results ← []
 
@@ -660,6 +671,9 @@ class WasmEmitter {
         let int def_id ← hir.decode_def_id(self.htree, ks[1])
         let int ty_id ← hir.parse_int_atom(self.htree, ks[3])
         let int init_node ← ks[4]
+
+        if self.refuse_unsupported_kind(self.type_kind(ty_id), «local ty §»(ty_id)) then return
+
         let int wty ← self.wasm_val_type(ty_id)
 
         if wty ≡ 0 then return
