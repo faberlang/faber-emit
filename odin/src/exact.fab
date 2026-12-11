@@ -230,7 +230,7 @@ fn checked_mul_cap(i128 a, i128 b) → i128 ⇥ string {
 # and `%` already use floor semantics, so i128 division matches the language.
 @ public
 fn fold_const_binary(string op, i128 a, i128 b) → i128 ⇥ string {
-    if not in_exact_cap(a) or not in_exact_cap(b) {
+    if ¬in_exact_cap(a) or ¬in_exact_cap(b) {
         throw "integer constant beyond the 64-bit representation cap"
     }
 

@@ -55,7 +55,7 @@ fn err_contract_meta(int class_def, string issue, string shape) → ContractMeta
 fn method_param_abi_types(sexp.Tree htree, list<int> type_nodes, int params_list) → list<string> ∪ none {
     mut list<string> param_abi ← []
 
-    if params_list ≺ 0 or not sexp.is_list(htree, params_list) then return param_abi
+    if params_list ≺ 0 or ¬sexp.is_list(htree, params_list) then return param_abi
 
     let list<int> pks ← sexp.kids_of(htree, params_list)
 
@@ -98,7 +98,7 @@ fn validate_contract_struct(sexp.Tree htree, int class_def, int body_node) → C
 fn collect_contract_methods(sexp.Tree htree, list<int> type_nodes, int class_def, int body_node) → ContractMetadata {
     let ContractMetadata ∪ none invalid ← validate_contract_struct(htree, class_def, body_node)
 
-    if invalid not is none {
+    if invalid ⊭ none {
         let ContractMetadata err_meta ↤ invalid
         return err_meta
     }
@@ -126,7 +126,7 @@ fn collect_contract_methods(sexp.Tree htree, list<int> type_nodes, int class_def
         let int fnode ← mparts[2]
         let bool is_pub ← mir.has_annotation(htree, mparts[3], "publica", "public")
 
-        if not is_pub {
+        if ¬is_pub {
             out_methods.append(ContractMethodMeta { def_id ← mdef, is_public ← false, selector ← 0 })
             continue
         }
@@ -138,7 +138,7 @@ fn collect_contract_methods(sexp.Tree htree, list<int> type_nodes, int class_def
         let string mname ← mir.unquote_string(htree, fparts[1])
         let list<string> ∪ none param_abi_opt ← method_param_abi_types(htree, type_nodes, fparts[3])
 
-        if param_abi_opt is none then return err_contract_meta(class_def, "unsupported_abi_type_not_yet", "param")
+        if param_abi_opt ⊨ none then return err_contract_meta(class_def, "unsupported_abi_type_not_yet", "param")
 
         let list<string> param_abi ↤ param_abi_opt
         let string sig ← "§(§)"(mname, param_abi.join(","))
@@ -209,7 +209,7 @@ class EvmEmitter {
 
             if iks.length() ≺ 5 then continue
 
-            if not mir.has_evm_contract_annotation(self.htree, iks[3]) then continue
+            if ¬mir.has_evm_contract_annotation(self.htree, iks[3]) then continue
 
             if selected.present then return err_contract_meta(-1, "multiple_contracts", "contract")
 
@@ -255,7 +255,7 @@ class EvmEmitter {
             let string fkey ← "§"(fid)
             let int ∪ none fnode_opt ← self.func_by_id.get(fkey)
 
-            if fnode_opt is none {
+            if fnode_opt ⊨ none {
                 self.set_err("missing_function", "MirFunctionId(§)"(fid))
                 return
             }
@@ -318,7 +318,7 @@ class EvmEmitter {
         let int ∪ none fnode_opt ← self.func_by_id.get(ekey)
         let frame.Frame ∪ none fr_opt ← self.frames.get(ekey)
 
-        if fnode_opt is none or fr_opt is none {
+        if fnode_opt ⊨ none or fr_opt ⊨ none {
             self.set_err("missing_frame", "MirFunctionId(§)"(entry_id))
             return
         }
@@ -426,7 +426,7 @@ class EvmEmitter {
         let int plid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, pnode, "local"))
 
         if target_fr.receiver ≡ plid {
-            if not caller_fr.is_receiver(self.mtree, arg_node) {
+            if ¬caller_fr.is_receiver(self.mtree, arg_node) {
                 self.set_err("invalid_receiver_argument", "arg")
                 return
             }
@@ -472,7 +472,7 @@ class EvmEmitter {
         let int ∪ none target_fnode_opt ← self.func_by_id.get(tkey)
         let frame.Frame ∪ none target_fr_opt ← self.frames.get(tkey)
 
-        if target_fnode_opt is none or target_fr_opt is none {
+        if target_fnode_opt ⊨ none or target_fr_opt ⊨ none {
             self.set_err("missing_frame", "MirFunctionId(§)"(target_id))
             return
         }
@@ -506,7 +506,7 @@ class EvmEmitter {
         asm.jump(target_entry)
         asm.mark(cont)
 
-        if dest_node ≽ 0 and not mir.is_nil(self.mtree, dest_node) {
+        if dest_node ≽ 0 and ¬mir.is_nil(self.mtree, dest_node) {
             asm.load(target_fr.result)
             self.store_destination(mut asm, caller_fr, dest_node)
         }
@@ -516,12 +516,12 @@ class EvmEmitter {
         let list<int> cparams ← kids_or_empty(self.mtree, mir.field_val(self.mtree, conv, "params"))
         let int rec ← mir.field_val(self.mtree, conv, "recovery")
         let list<int> sdefs ← kids_or_empty(self.mtree, mir.field_val(self.mtree, conv, "struct_defaults"))
-        let bool has_rec ← rec ≽ 0 and not mir.is_nil(self.mtree, rec)
-        return cparams.length() ≡ 0 and not has_rec and sdefs.length() ≡ 0 and args.length() ≡ 1
+        let bool has_rec ← rec ≽ 0 and ¬mir.is_nil(self.mtree, rec)
+        return cparams.length() ≡ 0 and ¬has_rec and sdefs.length() ≡ 0 and args.length() ≡ 1
     }
 
     fn emit_convert(mut assemble.Assembly asm, frame.Frame fr, int block_id, int dest_node, int conv, list<int> args) → void {
-        if not self.check_convert_shape(conv, args) {
+        if ¬self.check_convert_shape(conv, args) {
             self.set_err("unsupported_conversion_not_yet", "Convert")
             return
         }
@@ -544,7 +544,7 @@ class EvmEmitter {
         let bool compatible ← (src_sc.kind ≡ numeric.SCALAR_INT and tgt_sc.kind ≡ numeric.SCALAR_INT)
             or (src_sc.kind ≡ numeric.SCALAR_BOOL and tgt_sc.kind ≡ numeric.SCALAR_BOOL)
 
-        if not compatible {
+        if ¬compatible {
             self.set_err("unsupported_conversion_not_yet", "Convert")
             return
         }
@@ -563,7 +563,7 @@ class EvmEmitter {
             return
         }
 
-        if dest_node ≽ 0 and not mir.is_nil(self.mtree, dest_node) {
+        if dest_node ≽ 0 and ¬mir.is_nil(self.mtree, dest_node) {
             self.store_destination(mut asm, fr, dest_node)
         }
         else {
@@ -662,7 +662,7 @@ class EvmEmitter {
     fn emit_return_term(mut assemble.Assembly asm, int fnode, frame.Frame fr, int block_id, int kind) → void {
         let int inner ← mir.variant_newtype(self.mtree, kind)
 
-        if inner ≽ 0 and not mir.is_nil(self.mtree, inner) {
+        if inner ≽ 0 and ¬mir.is_nil(self.mtree, inner) {
             let operations.OpError oe ← operations.emit_operand(mut asm, fr, self.mtree, block_id, inner)
 
             if oe.is_err() {
@@ -795,7 +795,7 @@ class EvmEmitter {
         let int ∪ none fnode_opt ← self.func_by_id.get(fkey)
         let frame.Frame ∪ none fr_opt ← self.frames.get(fkey)
 
-        if fnode_opt is none or fr_opt is none {
+        if fnode_opt ⊨ none or fr_opt ⊨ none {
             self.set_err("missing_frame", "MirFunctionId(§)"(fid))
             return
         }
@@ -856,7 +856,7 @@ class EvmEmitter {
         for from funcs let fnode {
             let int src_node ← mir.field_val(self.mtree, fnode, "source")
 
-            if src_node ≽ 0 and not mir.is_nil(self.mtree, src_node) {
+            if src_node ≽ 0 and ¬mir.is_nil(self.mtree, src_node) {
                 if mir.parse_int_atom(self.mtree, src_node) ≡ def_id {
                     matching.append(fnode)
                 }
@@ -879,7 +879,7 @@ class EvmEmitter {
     fn check_contract_entry_abi(ContractEntry entry) → void {
         let int ∪ none fnode_opt ← self.func_by_id.get("§"(entry.func_id))
 
-        if fnode_opt is none {
+        if fnode_opt ⊨ none {
             self.set_err("missing_function", "MirFunctionId(§)"(entry.func_id))
             return
         }
@@ -956,7 +956,7 @@ class EvmEmitter {
             return
         }
 
-        if not self.check_contract_receiver(class_def_id, pks[0]) then return
+        if ¬self.check_contract_receiver(class_def_id, pks[0]) then return
 
         let string fkey ← "§"(fid)
 
@@ -991,7 +991,7 @@ class EvmEmitter {
             for from rr.order let rid {
                 let string rkey ← "§"(rid)
 
-                if not (seen_funcs.get(rkey) coalesce false) {
+                if ¬(seen_funcs.get(rkey) coalesce false) {
                     seen_funcs[rkey] ← true
                     order.append(rid)
                 }
@@ -1077,10 +1077,10 @@ class EvmEmitter {
             self.func_by_id["§"(fid)] ← fnode
             let int src_node ← mir.field_val(self.mtree, fnode, "source")
 
-            if src_node ≽ 0 and not mir.is_nil(self.mtree, src_node) {
+            if src_node ≽ 0 and ¬mir.is_nil(self.mtree, src_node) {
                 let string skey ← "§"(mir.parse_int_atom(self.mtree, src_node))
 
-                if self.func_by_source.get(skey) is none {
+                if self.func_by_source.get(skey) ⊨ none {
                     self.func_by_source[skey] ← fid
                 }
             }
@@ -1093,7 +1093,7 @@ class EvmEmitter {
         for from funcs let fnode {
             let int name_node ← mir.field_val(self.mtree, fnode, "name")
 
-            if name_node ≽ 0 and not mir.is_nil(self.mtree, name_node) {
+            if name_node ≽ 0 and ¬mir.is_nil(self.mtree, name_node) {
                 if mir.resolve_symbol(self.interner, mir.parse_int_atom(self.mtree, name_node)) ≡ "evm_entry" {
                     matching.append(mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fnode, "id")))
                 }

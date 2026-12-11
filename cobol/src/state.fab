@@ -310,7 +310,7 @@ class ModuleCtx {
         }
 
         let int val_expr ← ks[3]
-        let int ty_id ← when not hir.is_nil(self.tree, ks[2]) then hir.parse_int_atom(self.tree, ks[2]) else hir.expr_ty(self.tree, val_expr)
+        let int ty_id ← when ¬hir.is_nil(self.tree, ks[2]) then hir.parse_int_atom(self.tree, ks[2]) else hir.expr_ty(self.tree, val_expr)
 
         if ty_id ≺ 0 {
             self.fail_unsupported("untyped constant")
@@ -324,7 +324,7 @@ class ModuleCtx {
             return
         }
 
-        if not self.validate_const_cell(cell, val_expr) then return
+        if ¬self.validate_const_cell(cell, val_expr) then return
 
         self.consts["§"(def_id)] ← ConstEntry { cell ← cell, expr_node ← val_expr }
     }
@@ -423,7 +423,7 @@ class ModuleCtx {
 
             if self.has_err() then return
 
-            if fopt not is none {
+            if fopt ⊭ none {
                 let RecordFieldDef fd ↤ fopt
                 out_fields.append(fd)
             }
@@ -438,12 +438,12 @@ class ModuleCtx {
             return false
         }
 
-        if not hir.is_nil(self.tree, ks[4]) {
+        if ¬hir.is_nil(self.tree, ks[4]) {
             self.fail_not_yet("command-line arguments")
             return false
         }
 
-        if not hir.is_nil(self.tree, ks[6]) {
+        if ¬hir.is_nil(self.tree, ks[6]) {
             self.fail_not_yet("failable function")
             return false
         }
@@ -473,7 +473,7 @@ class ModuleCtx {
     fn build_scalar_param_slot(int pty) → Slot ∪ none {
         let types.Cell ∪ none opt_cell ← types.optional_integer_cell(self.tree, self.type_nodes, pty, self.has_authored_wide)
 
-        if opt_cell not is none {
+        if opt_cell ⊭ none {
             let types.Cell oc ↤ opt_cell
 
             if oc.is_err() {
@@ -509,7 +509,7 @@ class ModuleCtx {
             return null
         }
 
-        if hir.parse_bool_atom(self.tree, pks[5]) or hir.parse_bool_atom(self.tree, pks[6]) or not hir.is_nil(self.tree, pks[7]) {
+        if hir.parse_bool_atom(self.tree, pks[5]) or hir.parse_bool_atom(self.tree, pks[6]) or ¬hir.is_nil(self.tree, pks[7]) {
             self.fail_not_yet("optional parameter")
             return null
         }
@@ -532,7 +532,7 @@ class ModuleCtx {
         mut bool ret_has_opt ← false
         mut types.Cell ret_opt ← types.cell_simple(types.CELL_VOID)
 
-        if not hir.is_nil(self.tree, rnode) {
+        if ¬hir.is_nil(self.tree, rnode) {
             let int rty ← hir.parse_int_atom(self.tree, rnode)
 
             if types.record_slot(self.tree, self.type_nodes, rty).present {
@@ -542,7 +542,7 @@ class ModuleCtx {
 
             let types.Cell ∪ none ropt ← types.optional_integer_cell(self.tree, self.type_nodes, rty, self.has_authored_wide)
 
-            if ropt not is none {
+            if ropt ⊭ none {
                 let types.Cell rc ↤ ropt
 
                 if rc.is_err() {
@@ -581,7 +581,7 @@ class ModuleCtx {
 
         if flags.length() ≽ 9 and hir.parse_bool_atom(self.tree, flags[8]) then return
 
-        if not self.validate_function_flags(ks) then return
+        if ¬self.validate_function_flags(ks) then return
 
         mut list<Slot> params ← []
         mut bool first ← true
@@ -596,7 +596,7 @@ class ModuleCtx {
 
             if self.has_err() then return
 
-            if slot_opt not is none {
+            if slot_opt ⊭ none {
                 let Slot s ↤ slot_opt
                 params.append(s)
             }
@@ -605,7 +605,7 @@ class ModuleCtx {
         let string raw_name ← hir.unquote_string(self.tree, ks[1])
         let string ∪ none fname_opt ← names.unique_function_word(mut self.used_funcs, raw_name)
 
-        if fname_opt is none {
+        if fname_opt ⊨ none {
             self.fail_not_yet("non-ASCII identifier")
             return
         }
@@ -613,7 +613,7 @@ class ModuleCtx {
         let string fname ↤ fname_opt
         let FnInfo ∪ none iopt ← self.build_fn_return(ks[5], fname, params)
 
-        if iopt is none then return
+        if iopt ⊨ none then return
 
         let FnInfo info ↤ iopt
         self.funcs["§"(def_id)] ← info
@@ -731,7 +731,7 @@ fn fold_constant(string val_text, types.Cell cell) → string ∪ none {
 
     let i128 ∪ none parsed ← hir.parse_i128_str(val_text)
 
-    if parsed is none or not cell.has_range() then return null
+    if parsed ⊨ none or ¬cell.has_range() then return null
 
     let i128 value ↤ parsed
     let i128 lo ← types.range_low(cell.width)
@@ -760,7 +760,7 @@ fn is_decimal_literal_text(string s) → bool {
     for from bytes let b {
         let int c ← (b ↦ u8) ↦ int
 
-        if not ((c ≽ 48 and c ≼ 57) or c ≡ 46) then return false
+        if ¬((c ≽ 48 and c ≼ 57) or c ≡ 46) then return false
     }
 
     return true
@@ -862,7 +862,7 @@ class UnitState {
     }
 
     fn declare(string name, string picture) → void {
-        if self.declared.get(name) is none {
+        if self.declared.get(name) ⊨ none {
             self.declared[name] ← true
             self.decls.append("01 § §."(name, picture))
         }
@@ -986,7 +986,7 @@ class UnitState {
     }
 
     fn fit(types.Cell cell, string value, bool has_known, types.Cell known) → string {
-        if cell.kind ≢ types.CELL_INT or not cell.has_range() {
+        if cell.kind ≢ types.CELL_INT or ¬cell.has_range() {
             self.fail_unsupported("store without a range")
             return ""
         }
@@ -1009,7 +1009,7 @@ class UnitState {
             self.emit("IF § < § OR § > § § END-IF"(operand, low_text, operand, hi, trap))
         }
         elif cell.policy ≡ types.POL_SAT {
-            if not operand.starts_with("T-") {
+            if ¬operand.starts_with("T-") {
                 let string t ← self.temp()
                 self.emit("MOVE § TO §"(operand, t))
                 operand ← t
@@ -1039,7 +1039,7 @@ class UnitState {
     }
 
     fn exact_decl(string name) → void {
-        if self.declared.get(name) is none {
+        if self.declared.get(name) ⊨ none {
             self.declared[name] ← true
             self.decls.append("01 §."(name))
             self.decls.append("   05 §-NEG PIC 9."(name))
@@ -1096,7 +1096,7 @@ class UnitState {
     fn exact_fit(types.Cell cell, string value) → string {
         if cell.is_wide() then return value
 
-        if not cell.has_range() {
+        if ¬cell.has_range() {
             self.fail_wide_op("i128", "store")
             return ""
         }

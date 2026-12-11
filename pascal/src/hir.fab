@@ -42,7 +42,7 @@ class FloatLit {
 
 @ public
 fn head_sym(sexp.Tree tree, int node_id) → string {
-    if node_id ≺ 0 or not sexp.is_list(tree, node_id) then return ""
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return ""
 
     let list<int> ks ← sexp.kids_of(tree, node_id)
 
@@ -63,7 +63,7 @@ fn is_nil(sexp.Tree tree, int node_id) → bool {
 
 @ public
 fn find_child_by_tag(sexp.Tree tree, int list_id, string tag) → int {
-    if list_id ≺ 0 or not sexp.is_list(tree, list_id) then return -1
+    if list_id ≺ 0 or ¬sexp.is_list(tree, list_id) then return -1
 
     mut bool first ← true
 
@@ -154,7 +154,7 @@ fn def_band_base(string band) → int {
 
 @ public
 fn decode_def_id(sexp.Tree tree, int node_id) → int {
-    if node_id ≺ 0 or not sexp.is_list(tree, node_id) then return -1
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return -1
 
     let list<int> ks ← sexp.kids_of(tree, node_id)
 
@@ -268,7 +268,7 @@ fn decode_float_lit(sexp.Tree tree, int lit_node) → FloatLit {
 
     let string raw_atom ← sexp.text(tree, bks[1])
 
-    if not is_decimal_u64_text(raw_atom) {
+    if ¬is_decimal_u64_text(raw_atom) {
         return FloatLit { valid ← false, value ← 0.0, raw_text ← "", is_finite ← false, is_subnormal ← false }
     }
 
@@ -347,7 +347,7 @@ fn unwrap_implicit_conv(sexp.Tree tree, int k) → int {
 
     let list<int> ks ← sexp.kids_of(tree, k)
 
-    if ks.length() ≺ 7 or is_nil(tree, ks[6]) or not is_nil(tree, ks[5]) or not is_nil(tree, ks[4]) then return -1
+    if ks.length() ≺ 7 or is_nil(tree, ks[6]) or ¬is_nil(tree, ks[5]) or ¬is_nil(tree, ks[4]) then return -1
 
     return ks[1]
 }
@@ -384,7 +384,7 @@ fn constant_single(sexp.Tree tree, int expr_node) → f64 ∪ none {
     if neg_in ≽ 0 {
         let f64 ∪ none inner ← constant_single(tree, neg_in)
 
-        if inner is none then return null
+        if inner ⊨ none then return null
 
         let f64 iv ↤ inner
         return round_to_single_f64(-iv)
@@ -424,7 +424,7 @@ fn int_literal_atom_text(sexp.Tree tree, int expr_node) → string ∪ none {
 fn negated_constant_int(sexp.Tree tree, int inner_node) → int ∪ none {
     let string ∪ none inner_digits ← int_literal_atom_text(tree, inner_node)
 
-    if inner_digits not is none {
+    if inner_digits ⊭ none {
         let string d ↤ inner_digits
 
         if d ≡ "9223372036854775808" then return (-9223372036854775807) - 1
@@ -432,7 +432,7 @@ fn negated_constant_int(sexp.Tree tree, int inner_node) → int ∪ none {
 
     let int ∪ none inner ← constant_integer(tree, inner_node)
 
-    if inner is none then return null
+    if inner ⊨ none then return null
 
     let int v ↤ inner
 
@@ -447,7 +447,7 @@ fn negated_constant_int(sexp.Tree tree, int inner_node) → int ∪ none {
 fn constant_integer(sexp.Tree tree, int expr_node) → int ∪ none {
     let string ∪ none direct ← int_literal_atom_text(tree, expr_node)
 
-    if direct not is none {
+    if direct ⊭ none {
         let string raw ↤ direct
         return parse_i64_opt(raw)
     }
@@ -481,7 +481,7 @@ fn plain_literal(sexp.Tree tree, int expr_node) → bool {
         return plain_literal(tree, ks[2])
     }
 
-    if tag ≡ "conversion" and ks.length() ≽ 7 and not is_nil(tree, ks[6]) {
+    if tag ≡ "conversion" and ks.length() ≽ 7 and ¬is_nil(tree, ks[6]) {
         return plain_literal(tree, ks[1])
     }
 
@@ -533,7 +533,7 @@ fn parse_i128_str(string raw) → i128 ∪ none {
         }
     }
 
-    if not saw_digit then return null
+    if ¬saw_digit then return null
 
     return acc
 }
@@ -605,7 +605,7 @@ fn parse_radix_i128(string digits, int radix, bool neg) → i128 ∪ none {
         }
     }
 
-    if not saw then return null
+    if ¬saw then return null
 
     return acc
 }
@@ -613,7 +613,7 @@ fn parse_radix_i128(string digits, int radix, bool neg) → i128 ∪ none {
 # Scan a HIR module subtree for any `(family ...)` match pattern.
 @ public
 fn has_family_pattern(sexp.Tree tree, int node_id) → bool {
-    if node_id ≺ 0 or not sexp.is_list(tree, node_id) then return false
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return false
 
     let string tag ← head_sym(tree, node_id)
 
@@ -636,7 +636,7 @@ fn has_family_pattern(sexp.Tree tree, int node_id) → bool {
 }
 
 fn scan_pattern_list(sexp.Tree tree, int node_id) → bool {
-    if node_id ≺ 0 or not sexp.is_list(tree, node_id) then return false
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return false
 
     let string tag ← head_sym(tree, node_id)
 
@@ -659,7 +659,7 @@ fn scan_pattern_list(sexp.Tree tree, int node_id) → bool {
 # Scan a HIR module subtree for any `(error)` expression placeholder.
 @ public
 fn has_hir_error(sexp.Tree tree, int node_id) → bool {
-    if node_id ≺ 0 or not sexp.is_list(tree, node_id) then return false
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return false
 
     let string tag ← head_sym(tree, node_id)
 
@@ -686,7 +686,7 @@ fn has_hir_error(sexp.Tree tree, int node_id) → bool {
 # Scan an expression subtree for any `(reduction ...)` node.
 @ public
 fn contains_reduction(sexp.Tree tree, int node_id) → bool {
-    if node_id ≺ 0 or not sexp.is_list(tree, node_id) then return false
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return false
 
     let string tag ← head_sym(tree, node_id)
 
@@ -748,7 +748,7 @@ fn try_unicode_escape(list<b8> bytes, int start, mut list<b8> out) → int {
         if c ≡ 125 {
             if digits ≡ 0 then return -1
 
-            if not push_utf8_scalar(mut out, cp) then return -1
+            if ¬push_utf8_scalar(mut out, cp) then return -1
 
             return pos + 1
         }

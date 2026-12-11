@@ -66,7 +66,7 @@ fn format_odin_char(char ch) → string {
     let string s ← ch ↦ string
 
     if ch.ascii() {
-        if not ch.control() then return s
+        if ¬ch.control() then return s
 
         return "\\x§"(encoding.hex(text.encode(s)))
     }
@@ -100,7 +100,7 @@ fn decode_hex_codepoint(string raw_hex) → int {
     let string even_hex ← raw_hex.length() % 2 ≡ 1 ✓ "0§"(raw_hex) ✗ raw_hex
     let list<b8> ∪ none maybe_bytes ← encoding.try_decode_hex(even_hex)
 
-    if maybe_bytes is none then return -1
+    if maybe_bytes ⊨ none then return -1
 
     let list<b8> bytes ↤ maybe_bytes
     mut int cp ← 0

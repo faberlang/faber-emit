@@ -130,7 +130,7 @@ class ExactRuntime {
 
     # Emit array DIMs once all exact slots and limb width are known.
     fn finalize_dims(names.Namer namer) → void {
-        if not self.used then return
+        if ¬self.used then return
 
         let int max_slot ← self.slot_count ≻ 4 ✓ self.slot_count - 1 ✗ 3
         let int last_limb ← self.num_limbs - 1
@@ -271,7 +271,7 @@ class ExactRuntime {
     }
 
     fn emit_subroutines(listing.Listing lst) → void {
-        if not self.used then return
+        if ¬self.used then return
 
         let string s ← self.arr_sign
         let string l ← self.arr_limb

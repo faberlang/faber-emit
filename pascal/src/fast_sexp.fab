@@ -184,7 +184,7 @@ class Reader {
                 if d ≺ start_depth then return true
             }
             elif b ≡ 34 {
-                if not self.skip_string() then return false
+                if ¬self.skip_string() then return false
             }
             else {
                 self.skip_atom()
@@ -226,7 +226,7 @@ class Reader {
             children.append(child)
 
             if depth ≡ 1 and children.length() ≡ 1 and self.is_skippable_artifact_child(child) {
-                if not self.skip_rest_of_list(depth + 1) then return -1
+                if ¬self.skip_rest_of_list(depth + 1) then return -1
 
                 break
             }
@@ -369,7 +369,7 @@ fn is_valid_ir_marker(string line, string tier) → bool {
 
     let string dprefix ← "§ sha256:"(prefix)
 
-    if not line.starts_with(dprefix) then return false
+    if ¬line.starts_with(dprefix) then return false
 
     let string digest ← line.slice(dprefix.length(), line.length()) ⊥ ""
 
@@ -378,7 +378,7 @@ fn is_valid_ir_marker(string line, string tier) → bool {
     let list<b8> dbytes ← text.encode(digest)
 
     for from dbytes let b {
-        if not is_lower_hex_byte((b ↦ u8) ↦ int) then return false
+        if ¬is_lower_hex_byte((b ↦ u8) ↦ int) then return false
     }
 
     return true
@@ -403,7 +403,7 @@ fn starts_with_plus3(list<b8> bytes, int start, int stop) → bool {
 }
 
 fn classify_marker_line(string line) → int {
-    if not line.starts_with("+++ sexp") then return 0
+    if ¬line.starts_with("+++ sexp") then return 0
 
     if is_valid_ir_marker(line, "hir") then return 1
 
@@ -460,7 +460,7 @@ fn select_hir_range(list<b8> bytes) → SectionRange {
         pos ← next_pos
     }
 
-    if not selected then return section_err("missing IR section")
+    if ¬selected then return section_err("missing IR section")
 
     return SectionRange { ok ← true, start ← hir_start, end_pos ← hir_end, err_msg ← "" }
 }
@@ -510,7 +510,7 @@ fn parse_range(list<b8> bytes, int start, int end_pos) → LoadResult {
 fn parse_bytes(list<b8> bytes) → LoadResult {
     let SectionRange sec ← select_hir_range(bytes)
 
-    if not sec.ok {
+    if ¬sec.ok {
         return LoadResult {
             ok ← false,
             err_stage ← "section",
@@ -534,7 +534,7 @@ fn parse_document_stdin() → LoadResult {
     for ∞ {
         let list<b8> ∪ none chunk ← console.read_bytes(65536)
 
-        if chunk is none then break
+        if chunk ⊨ none then break
 
         let list<b8> buf ↤ chunk
 

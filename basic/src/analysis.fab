@@ -141,7 +141,7 @@ fn function_slot_types(sexp.Tree mtree, int fn_id) → map<string, int> {
 fn collect_place_proj_reads(sexp.Tree mtree, int place_id, mut list<string> out) → void {
     let int projs ← mir.field_val(mtree, place_id, "projections")
 
-    if projs ≺ 0 or not sexp.is_list(mtree, projs) {
+    if projs ≺ 0 or ¬sexp.is_list(mtree, projs) {
         return
     }
 
@@ -277,7 +277,7 @@ fn collect_term_reads(sexp.Tree mtree, int term_id, mut list<string> out) → vo
     elif ktag ≡ "Return" {
         let int val ← mir.variant_newtype(mtree, kind_id)
 
-        if not mir.is_nil(mtree, val) {
+        if ¬mir.is_nil(mtree, val) {
             collect_operand_reads(mtree, val, mut out)
         }
     }
@@ -304,7 +304,7 @@ fn is_foldable_stmt(sexp.Tree mtree, int stmt_id) → bool {
         let int call_id ← mir.field_val(mtree, body, "call")
         let int args ← mir.field_val(mtree, call_id, "args")
 
-        if args ≺ 0 or not sexp.is_list(mtree, args) or sexp.kids_of(mtree, args).length() ≢ 1 then return false
+        if args ≺ 0 or ¬sexp.is_list(mtree, args) or sexp.kids_of(mtree, args).length() ≢ 1 then return false
 
         let int intr ← mir.field_val(mtree, call_id, "intrinsic")
         let string itag ← mir.variant_tag(mtree, intr)
@@ -415,7 +415,7 @@ fn compute_foldable_temps(sexp.Tree htree, list<int> type_nodes, list<int> index
                 continue
             }
 
-            if not (tkey ∈ slot_types) {
+            if ¬(tkey ∈ slot_types) {
                 continue
             }
 
@@ -429,7 +429,7 @@ fn compute_foldable_temps(sexp.Tree htree, list<int> type_nodes, list<int> index
                 continue
             }
 
-            if not is_foldable_stmt(mtree, stmt_id) {
+            if ¬is_foldable_stmt(mtree, stmt_id) {
                 continue
             }
 
@@ -512,7 +512,7 @@ fn compute_foldable_temps(sexp.Tree htree, list<int> type_nodes, list<int> index
                 }
             }
 
-            if not ok and not clobbered {
+            if ¬ok and ¬clobbered {
                 mut list<string> tr ← []
                 collect_term_reads(mtree, term_id, mut tr)
 
@@ -613,7 +613,7 @@ fn compute_list_uses(sexp.Tree htree, list<int> type_nodes, list<int> index_node
                     let string src ← operand_slot(mtree, mir.variant_newtype(mtree, vkind))
 
                     if src ≢ "" and is_bounded_list_pair(htree, type_nodes, index_nodes, slot_types, dst, src) {
-                        if not (dst ∈ sources) {
+                        if ¬(dst ∈ sources) {
                             sources[dst] ← []
                         }
 
@@ -642,7 +642,7 @@ fn compute_list_uses(sexp.Tree htree, list<int> type_nodes, list<int> index_node
 
         if next ∈ sources {
             for from sources[next] let src {
-                if not (src ∈ uses) {
+                if ¬(src ∈ uses) {
                     uses[src] ← true
                     pending.append(src)
                 }
@@ -655,14 +655,14 @@ fn compute_list_uses(sexp.Tree htree, list<int> type_nodes, list<int> index_node
 
 @ public
 fn is_bounded_list_pair(sexp.Tree htree, list<int> type_nodes, list<int> index_nodes, map<string, int> slot_types, string dst, string src) → bool {
-    if not (dst ∈ slot_types) or not (src ∈ slot_types) then return false
+    if ¬(dst ∈ slot_types) or ¬(src ∈ slot_types) then return false
 
     let int dst_ty ← slot_types[dst]
     let int src_ty ← slot_types[src]
 
-    if not mir.is_bounded_buffer_type(htree, type_nodes, dst_ty) then return false
+    if ¬mir.is_bounded_buffer_type(htree, type_nodes, dst_ty) then return false
 
-    if not mir.is_bounded_buffer_type(htree, type_nodes, src_ty) then return false
+    if ¬mir.is_bounded_buffer_type(htree, type_nodes, src_ty) then return false
 
     let mir.TypeClass dtc ← mir.classify_kind(htree, type_nodes, index_nodes, dst_ty)
     let mir.TypeClass stc ← mir.classify_kind(htree, type_nodes, index_nodes, src_ty)
@@ -672,7 +672,7 @@ fn is_bounded_list_pair(sexp.Tree htree, list<int> type_nodes, list<int> index_n
 # Walk any MIR subtree looking for `((base ...) (projections (...)))` places with
 # Index / ProvenIndex projections.
 fn scan_indexed_places_in_node(sexp.Tree mtree, int node_id, mut map<string, bool> uses) → void {
-    if node_id ≺ 0 or not sexp.is_list(mtree, node_id) {
+    if node_id ≺ 0 or ¬sexp.is_list(mtree, node_id) {
         return
     }
 

@@ -139,7 +139,7 @@ main {
     # a fixed label consumers can match instead of parsing prose.
     let list<int> root_kids ← sexp.kids_of(tree, tree.root)
 
-    if root_kids.length() ≺ 2 or not sexp.is_symbol(tree, root_kids[0]) or sexp.text(tree, root_kids[0]) ≢ "artifact" {
+    if root_kids.length() ≺ 2 or ¬sexp.is_symbol(tree, root_kids[0]) or sexp.text(tree, root_kids[0]) ≢ "artifact" {
         protocol.write_refusal("refusal", "schema", "odin_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
         process.exit_process(65)
     }

@@ -100,10 +100,10 @@ fn is_atom_text(string text) → bool {
 
     for from text let ch {
         if ch ≡ '"' {
-            quoted ← not quoted
+            quoted ← ¬quoted
         }
 
-        if not quoted {
+        if ¬quoted {
             if ch ≡ '(' {
                 depth ← depth + 1
             }
@@ -124,7 +124,7 @@ fn is_atom_text(string text) → bool {
                         let string mant ← text.slice(0, idx - 1) ⊥ ""
 
                         for from mant let mc {
-                            if not (mc ≽ '0' and mc ≼ '9' or mc ≡ '.') {
+                            if ¬(mc ≽ '0' and mc ≼ '9' or mc ≡ '.') {
                                 is_exp ← false
                                 break
                             }
@@ -132,7 +132,7 @@ fn is_atom_text(string text) → bool {
                     }
                 }
 
-                if not is_exp then return false
+                if ¬is_exp then return false
             }
         }
 
@@ -229,7 +229,7 @@ fn first_ascii_letter_upper(string s) → string {
 
 fn is_printable_basic_ascii(string text) → bool {
     for from text let ch {
-        if not ch.ascii() or ch.control() or ch ≡ '"' then return false
+        if ¬ch.ascii() or ch.control() or ch ≡ '"' then return false
     }
 
     return true
@@ -330,7 +330,7 @@ class BasicEmitter {
 
         let int name_id ← mir.field_val(self.mtree, fn_node, "name")
 
-        if not mir.is_nil(self.mtree, name_id) {
+        if ¬mir.is_nil(self.mtree, name_id) {
             let string raw ← self.sym_str(mir.parse_int_atom(self.mtree, name_id))
 
             if raw ≢ "" then return raw.uppercase()
@@ -392,7 +392,7 @@ class BasicEmitter {
     fn emit_program(int program_node) → string {
         let int fns_id ← mir.field_val(self.mtree, program_node, "functions")
 
-        if fns_id ≺ 0 or not sexp.is_list(self.mtree, fns_id) {
+        if fns_id ≺ 0 or ¬sexp.is_list(self.mtree, fns_id) {
             self.fail_unsupported("program with no entry function")
             return ""
         }
@@ -405,7 +405,7 @@ class BasicEmitter {
             self.fn_by_id["§"(fid)] ← fn_node
             let int src_id ← mir.field_val(self.mtree, fn_node, "source")
 
-            if not mir.is_nil(self.mtree, src_id) {
+            if ¬mir.is_nil(self.mtree, src_id) {
                 self.fn_by_def["§"(mir.parse_int_atom(self.mtree, src_id))] ← fn_node
             }
 
@@ -553,14 +553,14 @@ class BasicEmitter {
                 return
             }
 
-            if not mir.is_nil(self.mtree, mir.field_val(self.mtree, fn_node, "error_ty")) {
+            if ¬mir.is_nil(self.mtree, mir.field_val(self.mtree, fn_node, "error_ty")) {
                 self.fail_not_yet("error channel in §"(fname))
                 return
             }
 
             let int stage_id ← mir.field_val(self.mtree, fn_node, "shader_stage")
 
-            if not mir.is_nil(self.mtree, stage_id) {
+            if ¬mir.is_nil(self.mtree, stage_id) {
                 let string stag ← mir.variant_tag(self.mtree, stage_id)
 
                 if stag ≢ "Compute" {
@@ -705,7 +705,7 @@ class BasicEmitter {
         mut string cur ← node
 
         for range 0 ‥ 256 {
-            if not (cur ∈ parent) then return cur
+            if ¬(cur ∈ parent) then return cur
 
             let string next ← parent[cur]
 
@@ -718,11 +718,11 @@ class BasicEmitter {
     }
 
     fn uf_join(mut map<string, string> parent, string a, string b) → void {
-        if not (a ∈ parent) {
+        if ¬(a ∈ parent) {
             parent[a] ← a
         }
 
-        if not (b ∈ parent) {
+        if ¬(b ∈ parent) {
             parent[b] ← b
         }
 
@@ -735,7 +735,7 @@ class BasicEmitter {
     }
 
     fn is_tensor_slot_in(map<string, int> stypes, string slot) → bool {
-        if not (slot ∈ stypes) then return false
+        if ¬(slot ∈ stypes) then return false
 
         let mir.TypeClass tc ← mir.classify_kind(self.htree, self.type_nodes, self.index_nodes, stypes[slot])
         return tc.kind ≡ mir.KIND_TENSOR
@@ -787,14 +787,14 @@ class BasicEmitter {
                             let string from_s ← analysis.operand_slot(self.mtree, args[pi])
                             let int plocal ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, params[pi], "local"))
 
-                            if from_s ≢ "" and self.is_tensor_slot_in(stypes, from_s) and not analysis.is_copy_param(self.mtree, cnode, plocal) {
+                            if from_s ≢ "" and self.is_tensor_slot_in(stypes, from_s) and ¬analysis.is_copy_param(self.mtree, cnode, plocal) {
                                 self.uf_join(mut parent, names.fn_slot_key(fid, from_s), names.fn_slot_key(cfid, names.local_slot(plocal)))
                             }
                         }
 
                         let int dest ← mir.field_val(self.mtree, body, "destination")
 
-                        if not mir.is_nil(self.mtree, dest) {
+                        if ¬mir.is_nil(self.mtree, dest) {
                             let string to ← analysis.place_slot(self.mtree, dest)
 
                             if to ≢ "" and self.is_tensor_slot_in(stypes, to) {
@@ -828,7 +828,7 @@ class BasicEmitter {
                 if tensor_ret and mir.variant_tag(self.mtree, tkind) ≡ "Return" {
                     let int rval ← mir.variant_newtype(self.mtree, tkind)
 
-                    if not mir.is_nil(self.mtree, rval) {
+                    if ¬mir.is_nil(self.mtree, rval) {
                         let string from_s ← analysis.operand_slot(self.mtree, rval)
 
                         if from_s ≢ "" {
@@ -847,7 +847,7 @@ class BasicEmitter {
             mut int named ← 0
 
             for from all_nodes let candidate {
-                if not candidate.contains("/T:") and self.uf_find(parent, candidate) ≡ root {
+                if ¬candidate.contains("/T:") and self.uf_find(parent, candidate) ≡ root {
                     named ← named + 1
                 }
             }
@@ -936,7 +936,7 @@ class BasicEmitter {
     }
 
     fn text_atom(string raw) → AtomRes {
-        if not is_printable_basic_ascii(raw) {
+        if ¬is_printable_basic_ascii(raw) {
             self.fail_unsupported("text literal outside printable ASCII without quotes")
             return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
         }
@@ -1056,7 +1056,7 @@ class BasicEmitter {
                                 let int cid ← mir.variant_newtype(self.mtree, op_id)
                                 let bool is_exact ← tkey ∈ self.slot_types and self.classify_scalar_for(self.slot_types[tkey], true).scalar ≡ mir.SCALAR_EXACT_INT
 
-                                if not is_exact and self.try_inlinable_constant(cid) {
+                                if ¬is_exact and self.try_inlinable_constant(cid) {
                                     consts[tkey] ← cid
                                 }
                             }
@@ -1096,7 +1096,7 @@ class BasicEmitter {
 
                 let string bslot ← analysis.place_base_slot(self.mtree, dest)
 
-                if not bslot.starts_with("L:") {
+                if ¬bslot.starts_with("L:") {
                     continue
                 }
 
@@ -1124,7 +1124,7 @@ class BasicEmitter {
             for range 0 ‥ 8 {
                 let int wc ← when cur ∈ writers then writers[cur] else 0
 
-                if wc ≢ 1 or cur ∈ params or not (cur ∈ sources) {
+                if wc ≢ 1 or cur ∈ params or ¬(cur ∈ sources) {
                     break
                 }
 
@@ -1211,7 +1211,7 @@ class BasicEmitter {
         self.lst.label(listing.fn_label(self.cur_fid))
         self.lst.text("REM FUNCTION §"(self.fn_display_name(fn_node)))
 
-        if not mir.is_nil(self.mtree, mir.field_val(self.mtree, fn_node, "shader_stage")) {
+        if ¬mir.is_nil(self.mtree, mir.field_val(self.mtree, fn_node, "shader_stage")) {
             self.lst.text("REM KERNEL: RUNS SEQUENTIALLY ON THE CPU")
         }
 
@@ -1244,7 +1244,7 @@ class BasicEmitter {
                     continue
                 }
 
-                if not self.try_fold_assign(place_id, val_id) {
+                if ¬self.try_fold_assign(place_id, val_id) {
                     if self.has_err() {
                         return
                     }
@@ -1285,7 +1285,7 @@ class BasicEmitter {
                 if mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, l_id, "id")) ≡ lid {
                     let int nid ← mir.field_val(self.mtree, l_id, "name")
 
-                    if not mir.is_nil(self.mtree, nid) {
+                    if ¬mir.is_nil(self.mtree, nid) {
                         let string up ← first_ascii_letter_upper(self.sym_str(mir.parse_int_atom(self.mtree, nid)))
 
                         if up ≢ "" then return up
@@ -1297,7 +1297,7 @@ class BasicEmitter {
                 if mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, p_id, "local")) ≡ lid {
                     let int nid ← mir.field_val(self.mtree, p_id, "name")
 
-                    if not mir.is_nil(self.mtree, nid) {
+                    if ¬mir.is_nil(self.mtree, nid) {
                         let string up ← first_ascii_letter_upper(self.sym_str(mir.parse_int_atom(self.mtree, nid)))
 
                         if up ≢ "" then return up
@@ -1330,7 +1330,7 @@ class BasicEmitter {
             return -1
         }
 
-        if not (slot ∈ self.slot_types) {
+        if ¬(slot ∈ self.slot_types) {
             self.fail_unsupported("place with no declared type")
             return -1
         }
@@ -1426,7 +1426,7 @@ class BasicEmitter {
 
         let AtomRes native ← self.expr_operand(op_id)
 
-        if not native.ok then return -1
+        if ¬native.ok then return -1
 
         if native.scalar ≢ mir.SCALAR_INT {
             self.fail_not_yet("non-integer operand in exact integer expression")
@@ -1472,7 +1472,7 @@ class BasicEmitter {
                 return AtomRes { text = wrap_atom(f.text), scalar = f.scalar, ok = true }
             }
 
-            if not (tkey ∈ self.slot_types) {
+            if ¬(tkey ∈ self.slot_types) {
                 self.fail_unsupported("place with no declared type")
                 return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
             }
@@ -1539,7 +1539,7 @@ class BasicEmitter {
 
         let string tkey ← names.temp_slot(pt)
 
-        if not (tkey ∈ self.folded) then return false
+        if ¬(tkey ∈ self.folded) then return false
 
         if text.length() ≻ FOLD_LIMIT {
             self.folded.delete(tkey)
@@ -1553,7 +1553,7 @@ class BasicEmitter {
     fn try_fold_assign(int place_id, int val_id) → bool {
         let int pt ← analysis.plain_temp_id(self.mtree, place_id)
 
-        if pt ≺ 0 or not (names.temp_slot(pt) ∈ self.folded) then return false
+        if pt ≺ 0 or ¬(names.temp_slot(pt) ∈ self.folded) then return false
 
         let int sc ← self.place_scalar_kind(place_id)
 
@@ -1583,7 +1583,7 @@ class BasicEmitter {
         let AtomRes l ← self.atom_operand(mir.field_val(self.mtree, body, "lhs"))
         let AtomRes r ← self.atom_operand(mir.field_val(self.mtree, body, "rhs"))
 
-        if not l.ok or not r.ok then return ""
+        if ¬l.ok or ¬r.ok then return ""
 
         return "§§§"(l.text, flipped, r.text)
     }
@@ -1658,7 +1658,7 @@ class BasicEmitter {
             let string op ← mir.variant_tag(self.mtree, mir.field_val(self.mtree, body, "op"))
             let AtomRes a ← self.atom_operand(mir.field_val(self.mtree, body, "operand"))
 
-            if not a.ok then return ""
+            if ¬a.ok then return ""
 
             if op ≡ "Neg" and (a.scalar ≡ mir.SCALAR_INT or a.scalar ≡ mir.SCALAR_FLOAT) then return "-§"(a.text)
 
@@ -1682,7 +1682,7 @@ class BasicEmitter {
             let AtomRes l ← self.atom_operand(mir.field_val(self.mtree, body, "lhs"))
             let AtomRes r ← self.atom_operand(mir.field_val(self.mtree, body, "rhs"))
 
-            if not l.ok or not r.ok then return ""
+            if ¬l.ok or ¬r.ok then return ""
 
             return self.binary_text(op, l.text, l.scalar, r.text, r.scalar, rtc.scalar)
         }
@@ -1694,7 +1694,7 @@ class BasicEmitter {
             if otag ≡ "Some" {
                 let AtomRes a ← self.atom_operand(mir.variant_newtype(self.mtree, opt_id))
 
-                if not a.ok then return ""
+                if ¬a.ok then return ""
 
                 if mir.is_numeric_scalar(a.scalar) then return a.text
 
@@ -1707,7 +1707,7 @@ class BasicEmitter {
                 let AtomRes fb ← self.atom_operand(mir.field_val(self.mtree, obody, "fallback"))
                 let AtomRes val ← self.atom_operand(mir.field_val(self.mtree, obody, "value"))
 
-                if not fb.ok or not val.ok then return ""
+                if ¬fb.ok or ¬val.ok then return ""
 
                 if mir.is_numeric_scalar(fb.scalar) and mir.is_numeric_scalar(val.scalar) then return val.text
 
@@ -1945,7 +1945,7 @@ class BasicEmitter {
 
             let AtomRes c ← self.expr_operand(cond)
 
-            if not c.ok {
+            if ¬c.ok {
                 return
             }
 
@@ -1984,7 +1984,7 @@ class BasicEmitter {
             let int ret_ty ← mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, self.cur_fn_node, "return_ty"))
             let mir.TypeClass rtc ← mir.classify_kind(self.htree, self.type_nodes, self.index_nodes, ret_ty)
 
-            if not mir.is_nil(self.mtree, val) {
+            if ¬mir.is_nil(self.mtree, val) {
                 if rtc.kind ≡ mir.KIND_TENSOR {
                     self.copy_tensor_to_slot(val, self.cur_fn_node, names.result_slot(), rtc)
 
@@ -2005,7 +2005,7 @@ class BasicEmitter {
                 else {
                     let AtomRes rv ← self.expr_operand(val)
 
-                    if not rv.ok {
+                    if ¬rv.ok {
                         return
                     }
 
@@ -2032,7 +2032,7 @@ class BasicEmitter {
             let int body ← mir.variant_struct(self.mtree, tkind)
             let AtomRes sv ← self.atom_operand(mir.field_val(self.mtree, body, "value"))
 
-            if not sv.ok {
+            if ¬sv.ok {
                 return
             }
 
@@ -2044,7 +2044,7 @@ class BasicEmitter {
             for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, body, "cases")) let case_id {
                 let AtomRes ca ← self.constant_atom(mir.field_val(self.mtree, case_id, "value"))
 
-                if not ca.ok {
+                if ¬ca.ok {
                     return
                 }
 
@@ -2125,7 +2125,7 @@ class BasicEmitter {
 
             let AtomRes av ← self.expr_operand(args[pi])
 
-            if not av.ok {
+            if ¬av.ok {
                 return
             }
 
@@ -2141,18 +2141,18 @@ class BasicEmitter {
         self.lst.jump("GOSUB ", listing.fn_label(cfid))
         let int dest ← mir.field_val(self.mtree, body, "destination")
 
-        if not mir.is_nil(self.mtree, dest) {
+        if ¬mir.is_nil(self.mtree, dest) {
             let int rty ← mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, cnode, "return_ty"))
             let mir.TypeClass rtc ← mir.classify_kind(self.htree, self.type_nodes, self.index_nodes, rty)
 
             if rtc.kind ≡ mir.KIND_TENSOR {
                 let TensorInfo to ← self.tensor_destination(dest)
 
-                if not to.ok {
+                if ¬to.ok {
                     return
                 }
 
-                if not self.check_same_tensor_layout(rtc.scalar, rtc.sized, rtc.rows, rtc.cols, to) {
+                if ¬self.check_same_tensor_layout(rtc.scalar, rtc.sized, rtc.rows, rtc.cols, to) {
                     return
                 }
 
@@ -2219,7 +2219,7 @@ class BasicEmitter {
 
             let AtomRes c ← self.expr_operand(args[0])
 
-            if not c.ok {
+            if ¬c.ok {
                 return
             }
 
@@ -2320,7 +2320,7 @@ class BasicEmitter {
         if self.operand_is_exact(args[0]) {
             let int slot ← self.materialize_exact_operand(args[0], "OP_L")
 
-            if not self.has_err() {
+            if ¬self.has_err() {
                 self.ex.emit_print(self.lst, slot)
             }
 
@@ -2329,7 +2329,7 @@ class BasicEmitter {
 
         let AtomRes a ← self.expr_operand(args[0])
 
-        if not a.ok {
+        if ¬a.ok {
             return
         }
 
@@ -2337,7 +2337,7 @@ class BasicEmitter {
             let AtomRes yes ← self.text_atom(self.true_word)
             let AtomRes no ← self.text_atom(self.false_word)
 
-            if not yes.ok or not no.ok {
+            if ¬yes.ok or ¬no.ok {
                 return
             }
 
@@ -2391,7 +2391,7 @@ class BasicEmitter {
             if lit_buf.length() ≻ 0 {
                 let AtomRes la ← self.text_atom(lit_buf.join(""))
 
-                if not la.ok {
+                if ¬la.ok {
                     return
                 }
 
@@ -2413,7 +2413,7 @@ class BasicEmitter {
             if arg_idx ≽ 0 and arg_idx ≺ args.length() {
                 let AtomRes h ← self.expr_operand(args[arg_idx])
 
-                if not h.ok {
+                if ¬h.ok {
                     return
                 }
 
@@ -2431,7 +2431,7 @@ class BasicEmitter {
             else {
                 let AtomRes fa ← self.text_atom("§"("§" + idx_str))
 
-                if not fa.ok {
+                if ¬fa.ok {
                     return
                 }
 
@@ -2442,7 +2442,7 @@ class BasicEmitter {
         if lit_buf.length() ≻ 0 {
             let AtomRes la ← self.text_atom(lit_buf.join(""))
 
-            if not la.ok {
+            if ¬la.ok {
                 return
             }
 
@@ -2503,7 +2503,7 @@ class BasicEmitter {
 
         let AtomRes a ← self.expr_operand(args[0])
 
-        if not a.ok {
+        if ¬a.ok {
             return
         }
 
@@ -2525,7 +2525,7 @@ class BasicEmitter {
     fn emit_convert(int dest, int conv_id, list<int> args) → void {
         let int rec ← mir.field_val(self.mtree, conv_id, "recovery")
 
-        if dest ≺ 0 or args.length() ≢ 1 or not mir.is_nil(self.mtree, rec) {
+        if dest ≺ 0 or args.length() ≢ 1 or ¬mir.is_nil(self.mtree, rec) {
             self.fail_not_yet("type conversion")
             return
         }
@@ -2553,7 +2553,7 @@ class BasicEmitter {
                 let int src_slot ← self.materialize_exact_operand(args[0], "OP_L")
                 let int dst_slot ← self.exact_slot_for(self.cur_fid, analysis.place_slot(self.mtree, dest))
 
-                if not self.has_err() {
+                if ¬self.has_err() {
                     self.ex.emit_copy(self.lst, src_slot, dst_slot)
                 }
 
@@ -2561,7 +2561,7 @@ class BasicEmitter {
             }
 
             if stc.scalar ≡ mir.SCALAR_EXACT_INT and ttc.scalar ≡ mir.SCALAR_INT {
-                if not to_plain_int {
+                if ¬to_plain_int {
                     self.fail_not_yet("store check of a sized integer (`x ↑`, `x ↓`, narrow arithmetic)")
                     return
                 }
@@ -2569,7 +2569,7 @@ class BasicEmitter {
                 let int src_slot ← self.materialize_exact_operand(args[0], "OP_L")
                 let string target ← self.place_var_name(dest)
 
-                if not self.has_err() {
+                if ¬self.has_err() {
                     self.ex.emit_to_float(self.lst, src_slot, target)
                 }
 
@@ -2580,7 +2580,7 @@ class BasicEmitter {
                 let int src_slot ← self.materialize_exact_operand(args[0], "OP_L")
                 let string target ← self.place_var_name(dest)
 
-                if not self.has_err() {
+                if ¬self.has_err() {
                     self.ex.emit_to_float(self.lst, src_slot, target)
                 }
 
@@ -2591,7 +2591,7 @@ class BasicEmitter {
                 let int src_slot ← self.materialize_exact_operand(args[0], "OP_L")
                 let string target ← self.place_var_name(dest)
 
-                if not self.has_err() {
+                if ¬self.has_err() {
                     self.lst.text("§=(§(§)<>0)"(target, self.ex.arr_sign, src_slot))
                 }
 
@@ -2604,12 +2604,12 @@ class BasicEmitter {
 
         let AtomRes a ← self.expr_operand(args[0])
 
-        if not a.ok {
+        if ¬a.ok {
             return
         }
 
         let bool same_type ← src_ty ≡ tgt_ty
-        let bool sized_int ← a.scalar ≡ mir.SCALAR_INT and not to_plain_int
+        let bool sized_int ← a.scalar ≡ mir.SCALAR_INT and ¬to_plain_int
         mut string out_expr ← ""
 
         if a.scalar ≡ mir.SCALAR_INT and same_type and sized_int {
@@ -2675,7 +2675,7 @@ class BasicEmitter {
         }
 
         let string aname ← self.array_name_for(self.cur_fn_node, slot, tc.rows, tc.cols)
-        return TensorInfo { name = aname, elem = tc.scalar, sized = tc.sized, rows = tc.rows, cols = tc.cols, ok = not self.has_err() }
+        return TensorInfo { name = aname, elem = tc.scalar, sized = tc.sized, rows = tc.rows, cols = tc.cols, ok = ¬self.has_err() }
     }
 
     fn tensor_destination(int dest) → TensorInfo {
@@ -2694,7 +2694,7 @@ class BasicEmitter {
         }
 
         let string aname ← self.array_name_for(self.cur_fn_node, analysis.place_slot(self.mtree, dest), tc.rows, tc.cols)
-        return TensorInfo { name = aname, elem = tc.scalar, sized = tc.sized, rows = tc.rows, cols = tc.cols, ok = not self.has_err() }
+        return TensorInfo { name = aname, elem = tc.scalar, sized = tc.sized, rows = tc.rows, cols = tc.cols, ok = ¬self.has_err() }
     }
 
     fn check_same_tensor_layout(int f_elem, bool f_sized, int f_rows, int f_cols, TensorInfo to) → bool {
@@ -2740,13 +2740,13 @@ class BasicEmitter {
     fn copy_tensor_to_slot(int from_op, int owner_node, string slot, mir.TypeClass tc) → void {
         let TensorInfo from_t ← self.tensor_operand(from_op)
 
-        if not from_t.ok {
+        if ¬from_t.ok {
             return
         }
 
         let TensorInfo expected ← TensorInfo { name = "", elem = tc.scalar, sized = tc.sized, rows = tc.rows, cols = tc.cols, ok = true }
 
-        if not self.check_same_tensor_layout(from_t.elem, from_t.sized, from_t.rows, from_t.cols, expected) {
+        if ¬self.check_same_tensor_layout(from_t.elem, from_t.sized, from_t.rows, from_t.cols, expected) {
             return
         }
 
@@ -2802,7 +2802,7 @@ class BasicEmitter {
                 let int op_id ← mir.variant_newtype(self.mtree, item)
                 let AtomRes a ← self.atom_operand(op_id)
 
-                if not a.ok {
+                if ¬a.ok {
                     return
                 }
 
@@ -2813,7 +2813,7 @@ class BasicEmitter {
 
                 let bool is_local ← mir.variant_tag(self.mtree, op_id) ≡ "Place" and analysis.place_base_slot(self.mtree, mir.variant_newtype(self.mtree, op_id)).starts_with("L:")
 
-                if not is_local {
+                if ¬is_local {
                     atoms.append(a.text)
                 }
                 else {
@@ -2846,7 +2846,7 @@ class BasicEmitter {
     }
 
     fn define_list(string slot, list<string> atoms) → void {
-        if not self.record_list(slot, atoms) {
+        if ¬self.record_list(slot, atoms) {
             return
         }
 
@@ -2856,7 +2856,7 @@ class BasicEmitter {
     }
 
     fn materialize_list(string slot, list<string> atoms) → void {
-        if atoms.length() ≡ 0 or not (slot ∈ self.slot_types) {
+        if atoms.length() ≡ 0 or ¬(slot ∈ self.slot_types) {
             self.fail_not_yet("empty list or list of non-numeric elements")
             return
         }
@@ -2920,7 +2920,7 @@ class BasicEmitter {
             let string src ← analysis.operand_slot(self.mtree, op_id)
 
             if src ≢ "" and analysis.is_bounded_list_pair(self.htree, self.type_nodes, self.index_nodes, self.slot_types, dst, src) {
-                if not self.record_list(dst, atoms) {
+                if ¬self.record_list(dst, atoms) {
                     return
                 }
 
@@ -3024,17 +3024,17 @@ class BasicEmitter {
 
             let TensorInfo to ← self.tensor_destination(dest)
 
-            if not to.ok {
+            if ¬to.ok {
                 return
             }
 
-            if not self.check_seed(args[0]) or not self.check_shape(args[2], to.rows, to.cols) {
+            if ¬self.check_seed(args[0]) or ¬self.check_shape(args[2], to.rows, to.cols) {
                 return
             }
 
             let AtomRes fill ← self.atom_operand(args[1])
 
-            if not fill.ok {
+            if ¬fill.ok {
                 return
             }
 
@@ -3055,11 +3055,11 @@ class BasicEmitter {
 
             let TensorInfo to ← self.tensor_destination(dest)
 
-            if not to.ok {
+            if ¬to.ok {
                 return
             }
 
-            if not self.check_seed(args[0]) or not self.check_shape(args[2], to.rows, to.cols) {
+            if ¬self.check_seed(args[0]) or ¬self.check_shape(args[2], to.rows, to.cols) {
                 return
             }
 
@@ -3102,7 +3102,7 @@ class BasicEmitter {
 
             let TensorInfo from_t ← self.tensor_operand(args[0])
 
-            if not from_t.ok {
+            if ¬from_t.ok {
                 return
             }
 
@@ -3136,7 +3136,7 @@ class BasicEmitter {
 
             let TensorInfo to ← self.tensor_operand(args[0])
 
-            if not to.ok {
+            if ¬to.ok {
                 return
             }
 
@@ -3148,7 +3148,7 @@ class BasicEmitter {
 
             let AtomRes val ← self.expr_operand(args[2])
 
-            if not val.ok {
+            if ¬val.ok {
                 return
             }
 
@@ -3201,7 +3201,7 @@ class BasicEmitter {
     fn emit_elementwise(int dest, string op, list<int> args) → void {
         let TensorInfo to ← self.tensor_destination(dest)
 
-        if not to.ok {
+        if ¬to.ok {
             return
         }
 
@@ -3231,7 +3231,7 @@ class BasicEmitter {
 
                 let TensorInfo ti ← self.tensor_operand(arg)
 
-                if not ti.ok {
+                if ¬ti.ok {
                     return
                 }
 
@@ -3241,7 +3241,7 @@ class BasicEmitter {
             else {
                 let AtomRes a ← self.atom_operand(arg)
 
-                if not a.ok {
+                if ¬a.ok {
                     return
                 }
 
@@ -3249,7 +3249,7 @@ class BasicEmitter {
             }
         }
 
-        if not any_tensor {
+        if ¬any_tensor {
             self.fail_unsupported("elementwise operation with no tensor operand")
             return
         }
@@ -3263,7 +3263,7 @@ class BasicEmitter {
         elif op ≡ "TrueDiv" {
             let string second ← when lanes[1].is_array then "§(@IDX@)"(lanes[1].text) else lanes[1].text
 
-            if not mir.is_numeric_scalar(lanes[0].scalar) or not mir.is_numeric_scalar(lanes[1].scalar) or to.elem ≢ mir.SCALAR_FLOAT {
+            if ¬mir.is_numeric_scalar(lanes[0].scalar) or ¬mir.is_numeric_scalar(lanes[1].scalar) or to.elem ≢ mir.SCALAR_FLOAT {
                 self.fail_not_yet("true division into a non-float tensor")
                 return
             }
@@ -3285,7 +3285,7 @@ class BasicEmitter {
     fn try_indexed_element(int place_id) → AtomRes {
         let int projs ← mir.field_val(self.mtree, place_id, "projections")
 
-        if projs ≺ 0 or not sexp.is_list(self.mtree, projs) then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+        if projs ≺ 0 or ¬sexp.is_list(self.mtree, projs) then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
 
         let list<int> pks ← sexp.kids_of(self.mtree, projs)
 
@@ -3302,7 +3302,7 @@ class BasicEmitter {
             let ListArray la ← self.list_arrays[base_slot]
             let AtomRes sub ← self.atom_operand(idx_op)
 
-            if not sub.ok then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+            if ¬sub.ok then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
 
             if sub.scalar ≢ mir.SCALAR_INT {
                 self.fail_unsupported("list index that is not an integer")
@@ -3323,7 +3323,7 @@ class BasicEmitter {
 
                 let AtomRes sub ← self.atom_operand(idx_op)
 
-                if not sub.ok then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+                if ¬sub.ok then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
 
                 if sub.scalar ≢ mir.SCALAR_INT {
                     self.fail_unsupported("tensor element index that is not an integer")

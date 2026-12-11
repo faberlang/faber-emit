@@ -42,7 +42,7 @@ main {
     mut int steps ← 0
 
     for exclusive 4 {
-        if not (steps ≺ 3 and odd(steps + 1)) { break }
+        if ¬(steps ≺ 3 and odd(steps + 1)) { break }
 
         steps ← steps + 1
     }

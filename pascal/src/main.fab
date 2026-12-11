@@ -71,7 +71,7 @@ main {
 
     let fast_sexp.LoadResult parsed ← load_input(args)
 
-    if not parsed.ok {
+    if ¬parsed.ok {
         if parsed.err_stage ≡ "section" {
             protocol.write_refusal("refusal", "section", "pascal_section_error", "hir-section", parsed.err_msg)
         }
@@ -85,7 +85,7 @@ main {
     let sexp.Tree tree ← parsed.tree
     let program.EmitOutput res ← program.emit_hir_tree(tree)
 
-    if not res.ok {
+    if ¬res.ok {
         let string cat ← when res.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
         protocol.write_refusal("refusal", cat, res.err_issue, res.err_shape, res.err_msg)
         process.exit_process(2)

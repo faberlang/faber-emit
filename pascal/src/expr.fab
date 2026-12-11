@@ -139,7 +139,7 @@ fn wide_binary(mut state.Emitter em, string bop, Operand l, Operand r, list<int>
     let bool lok ← l.ty.kind ≡ types.TY_INT or l.ty.kind ≡ types.TY_WIDE
     let bool rok ← r.ty.kind ≡ types.TY_INT or r.ty.kind ≡ types.TY_WIDE
 
-    if not lok or not rok {
+    if ¬lok or ¬rok {
         em.fail_wide_op(nodes, bop)
         return op_err()
     }
@@ -218,11 +218,11 @@ fn emit_conversion_dispatch(mut state.Emitter em, mut state.Routine rt, list<int
     let list<int> cparams ← hir.kids_or_empty(em.tree, ks[3])
     let bool no_recovery ← hir.is_nil(em.tree, ks[4])
     let bool no_route ← hir.is_nil(em.tree, ks[5])
-    let bool is_implicit ← not hir.is_nil(em.tree, ks[6])
+    let bool is_implicit ← ¬hir.is_nil(em.tree, ks[6])
 
     if is_implicit and no_recovery and no_route then return emit_implicit_store(mut em, mut rt, ks[1], slot_ty)
 
-    if not is_implicit and no_recovery and no_route and cparams.length() ≼ 1 {
+    if ¬is_implicit and no_recovery and no_route and cparams.length() ≼ 1 {
         return emit_explicit_conversion(mut em, mut rt, ks[1], slot_ty)
     }
 
@@ -288,7 +288,7 @@ fn emit_expr_kind(mut state.Emitter em, mut state.Routine rt, string tag, list<i
         }
         case "call" {
             if ks.length() ≽ 5 {
-                let bool has_arm ← not hir.is_nil(em.tree, ks[4])
+                let bool has_arm ← ¬hir.is_nil(em.tree, ks[4])
                 return emit_call(mut em, mut rt, ks[1], ks[2], ks[3], has_arm)
             }
         }
@@ -304,7 +304,7 @@ fn emit_expr(mut state.Emitter em, mut state.Routine rt, int expr_node) → Oper
 
     let string hkey ← "§"(expr_node)
 
-    if rt.hoisted.get(hkey) not is none {
+    if rt.hoisted.get(hkey) ⊭ none {
         let state.NameTy h ← rt.hoisted[hkey]
         return op_slot(h.name, h.ty)
     }
@@ -349,7 +349,7 @@ fn is_min_i64_neg(state.Emitter em, int inner_node, int expr_node) → bool {
 fn emit_path(mut state.Emitter em, state.Routine rt, int def_id) → Operand {
     let state.NameTy ∪ none v ← rt.lookup_var(def_id)
 
-    if v not is none {
+    if v ⊭ none {
         let state.NameTy found ↤ v
 
         if found.ty.kind ≡ types.TY_SINGLE {
@@ -362,7 +362,7 @@ fn emit_path(mut state.Emitter em, state.Routine rt, int def_id) → Operand {
 
     let string gkey ← "§"(def_id)
 
-    if em.globals.get(gkey) not is none {
+    if em.globals.get(gkey) ⊭ none {
         let state.NameTy g ← em.globals[gkey]
         let Operand base ← op_slot(g.name, g.ty)
         return Operand { text ← base.text, prec ← base.prec, ty ← base.ty, fx ← effects.fx_none() }
@@ -382,12 +382,12 @@ fn emit_path(mut state.Emitter em, state.Routine rt, int def_id) → Operand {
 fn enum_member_named(state.Emitter em, int enum_def, string member_name) → Operand ∪ none {
     let types.Ty ∪ none ety ← em.named.enum_of(enum_def)
 
-    if ety is none then return null
+    if ety ⊨ none then return null
 
     let types.Ty ty ↤ ety
     let types.EnumInfo ∪ none eo ← em.named.get_enum(ty.index)
 
-    if eo is none then return null
+    if eo ⊨ none then return null
 
     let types.EnumInfo info ↤ eo
 
@@ -407,7 +407,7 @@ fn emit_field(mut state.Emitter em, mut state.Routine rt, int base_node, string 
         if pks.length() ≽ 2 {
             let Operand ∪ none emem ← enum_member_named(em, hir.decode_def_id(em.tree, pks[1]), field_name)
 
-            if emem not is none {
+            if emem ⊭ none {
                 let Operand out ↤ emem
                 return out
             }
@@ -425,7 +425,7 @@ fn emit_field(mut state.Emitter em, mut state.Routine rt, int base_node, string 
 
     let state.NameTy ∪ none fopt ← em.record_field(base.ty.index, field_name)
 
-    if fopt is none then return op_err()
+    if fopt ⊨ none then return op_err()
 
     let state.NameTy f ↤ fopt
     return op_slot("§.§"(base.within(PREC_ATOM, false), f.name), f.ty).with_fx(base.fx)
@@ -523,7 +523,7 @@ fn emit_template_value(mut state.Emitter em, mut state.Routine rt, string raw, i
 
     let list<string> pieces ← split_template_pieces(mut em, raw, texts, mut uses)
 
-    if em.has_err() or not check_template_reuse(mut em, values, uses) then return op_err()
+    if em.has_err() or ¬check_template_reuse(mut em, values, uses) then return op_err()
 
     let string joined ← when pieces.length() ≡ 0 then "''" else pieces.join(" + ")
     return Operand { text ← joined, prec ← PREC_ADD, ty ← types.ty_simple(types.TY_TEXT), fx ← combine_operand_fx(values) }
@@ -697,7 +697,7 @@ fn emit_implicit_store(mut state.Emitter em, mut state.Routine rt, int source_no
 
     if val.ty.kind ≡ types.TY_WIDE or slot.kind ≡ types.TY_WIDE then return land_wide(mut em, val, slot)
 
-    if not slot.value_ty().eq_ty(val.ty) or not val.ty.is_numeric() {
+    if ¬slot.value_ty().eq_ty(val.ty) or ¬val.ty.is_numeric() {
         em.fail_not_yet("value conversion")
         return op_err()
     }
@@ -711,7 +711,7 @@ fn emit_implicit_store(mut state.Emitter em, mut state.Routine rt, int source_no
 fn probe_single_path(state.Emitter em, state.Routine rt, int def_id) → Operand ∪ none {
     let state.NameTy ∪ none lv ← rt.lookup_var(def_id)
 
-    if lv not is none {
+    if lv ⊭ none {
         let state.NameTy found ↤ lv
 
         if found.ty.kind ≡ types.TY_SINGLE then return op_slot(found.name, found.ty)
@@ -721,7 +721,7 @@ fn probe_single_path(state.Emitter em, state.Routine rt, int def_id) → Operand
 
     let string gkey ← "§"(def_id)
 
-    if em.globals.get(gkey) not is none {
+    if em.globals.get(gkey) ⊭ none {
         let state.NameTy g ← em.globals[gkey]
 
         if g.ty.kind ≡ types.TY_SINGLE then return op_atom(g.name, types.ty_simple(types.TY_FLOAT))
@@ -737,7 +737,7 @@ fn probe_single_field(mut state.Emitter em, mut state.Routine rt, int base_node,
 
     let state.NameTy ∪ none fo ← em.record_field(base.ty.index, fname)
 
-    if fo is none then return null
+    if fo ⊨ none then return null
 
     let state.NameTy f ↤ fo
 
@@ -756,7 +756,7 @@ fn is_single_call_expr(state.Emitter em, int callee_node) → bool {
     if cks.length() ≺ 2 then return false
 
     let string fn_key ← "§"(hir.decode_def_id(em.tree, cks[1]))
-    return em.fns.get(fn_key) not is none and em.fns[fn_key].ret.kind ≡ types.TY_SINGLE
+    return em.fns.get(fn_key) ⊭ none and em.fns[fn_key].ret.kind ≡ types.TY_SINGLE
 }
 
 fn is_single_source_kind(state.Emitter em, int sk, int src_ty_id) → bool {
@@ -781,7 +781,7 @@ fn is_single_source_kind(state.Emitter em, int sk, int src_ty_id) → bool {
 fn eval_opt_single_source(mut state.Emitter em, mut state.Routine rt, int source_node, int sk, int src_ty_id) → Operand ∪ none {
     let f64 ∪ none single_lit ← hir.constant_single(em.tree, source_node)
 
-    if single_lit not is none {
+    if single_lit ⊭ none {
         let f64 sv ↤ single_lit
         return op_atom(hir.format_f64_pascal(sv, ""), types.ty_simple(types.TY_FLOAT))
     }
@@ -793,13 +793,13 @@ fn eval_opt_single_source(mut state.Emitter em, mut state.Routine rt, int source
         if stag ≡ "path" and sks.length() ≽ 2 {
             let Operand ∪ none sp ← probe_single_path(em, rt, hir.decode_def_id(em.tree, sks[1]))
 
-            if sp not is none then return sp
+            if sp ⊭ none then return sp
         }
         elif stag ≡ "field" and sks.length() ≽ 3 {
             let string fname ← hir.unquote_string(em.tree, sks[2])
             let Operand ∪ none sf ← probe_single_field(mut em, mut rt, sks[1], fname)
 
-            if em.has_err() or sf not is none then return sf
+            if em.has_err() or sf ⊭ none then return sf
         }
     }
 
@@ -831,7 +831,7 @@ fn finish_optional_store(mut state.Emitter em, Operand val, types.Ty slot, int s
         }
     }
 
-    if not val.ty.eq_ty(slot.opt_payload_value()) or not single_ok {
+    if ¬val.ty.eq_ty(slot.opt_payload_value()) or ¬single_ok {
         em.fail_not_yet("value conversion into an optional slot")
         return op_err()
     }
@@ -860,7 +860,7 @@ fn optional_store(mut state.Emitter em, mut state.Routine rt, int source_node, t
 
         if em.has_err() then return op_err()
 
-        if sopt not is none {
+        if sopt ⊭ none {
             let Operand sv ↤ sopt
             return finish_optional_store(mut em, sv, slot, src_ty_id, true)
         }
@@ -886,7 +886,7 @@ fn wrap_optional_some(mut state.Emitter em, types.Ty slot, Operand val) → Oper
     if slot.sub ≡ types.OPT_RECORD {
         let types.RecordInfo ∪ none ro ← em.named.get_record(slot.index)
 
-        if ro is none {
+        if ro ⊨ none {
             em.fail_unsupported("genus index that does not name a genus")
             return op_err()
         }
@@ -898,7 +898,7 @@ fn wrap_optional_some(mut state.Emitter em, types.Ty slot, Operand val) → Oper
     if slot.sub ≡ types.OPT_ENUM {
         let types.EnumInfo ∪ none eo ← em.named.get_enum(slot.index)
 
-        if eo is none {
+        if eo ⊨ none {
             em.fail_unsupported("invalid enum index")
             return op_err()
         }
@@ -960,7 +960,7 @@ fn convert_to_single(mut state.Emitter em, mut state.Routine rt, int source_node
         }
     }
 
-    if src_ty_id ≺ 0 or not types.is_double(em.tree, em.type_nodes, src_ty_id) {
+    if src_ty_id ≺ 0 or ¬types.is_double(em.tree, em.type_nodes, src_ty_id) {
         em.fail_not_yet("conversion to single precision from a non-double value")
         return op_err()
     }
@@ -1043,7 +1043,7 @@ fn emit_literal(mut state.Emitter em, int lit_node, int expr_node) → Operand {
         let string raw ← sexp.text(em.tree, lks[1])
         let int ∪ none signed ← hir.parse_i64_opt(raw)
 
-        if signed is none {
+        if signed ⊨ none {
             em.need_helper(helpers.H_WIDE)
             return op_atom("FaberWideFromText('§')"(raw), types.ty_simple(types.TY_WIDE))
         }
@@ -1070,7 +1070,7 @@ fn emit_literal(mut state.Emitter em, int lit_node, int expr_node) → Operand {
             let string raw ← hir.unquote_string(em.tree, lks[1])
             let i128 ∪ none parsed ← hir.parse_big_int_str(raw)
 
-            if parsed is none {
+            if parsed ⊨ none {
                 em.fail_wide_op([expr_node], "literal outside i128")
                 return op_err()
             }
@@ -1090,7 +1090,7 @@ fn emit_literal(mut state.Emitter em, int lit_node, int expr_node) → Operand {
 fn literal_int_in_slot(mut state.Emitter em, string raw, types.Ty slot) → Operand {
     let int ∪ none signed ← hir.parse_i64_opt(raw)
 
-    if signed is none {
+    if signed ⊨ none {
         em.fail_not_yet("integer literal beyond i64")
         return op_err()
     }
@@ -1113,7 +1113,7 @@ fn literal_float_in_slot(mut state.Emitter em, int lit_node, types.Ty slot) → 
 
     let hir.FloatLit fl ← hir.decode_float_lit(em.tree, lit_node)
 
-    if not fl.valid or not fl.is_finite {
+    if ¬fl.valid or ¬fl.is_finite {
         em.fail_not_yet("non-finite float literal")
         return op_err()
     }
@@ -1197,7 +1197,7 @@ fn is_wide_expr_node(state.Emitter em, int node, bool fuse_native) → bool {
 
 fn emit_scalar_unary(mut state.Emitter em, string uop, Operand inner) → Operand {
     if uop ≡ "neg" {
-        if not inner.ty.is_numeric() {
+        if ¬inner.ty.is_numeric() {
             em.fail_unsupported("negation of a non-numeric value")
             return op_err()
         }
@@ -1248,12 +1248,12 @@ fn emit_unary(mut state.Emitter em, mut state.Routine rt, string uop, int operan
 fn single_float_lit_operand(mut state.Emitter em, int lit_node) → Operand ∪ none {
     let hir.FloatLit fl ← hir.decode_float_lit(em.tree, lit_node)
 
-    if not fl.valid then return null
+    if ¬fl.valid then return null
 
     let f32 s ← fl.value ↦ f32
     let f64 rounded ← s ↦ f64
 
-    if not rounded.finite() {
+    if ¬rounded.finite() {
         em.fail_not_yet("non-finite single-precision float literal")
         return op_err()
     }
@@ -1264,7 +1264,7 @@ fn single_float_lit_operand(mut state.Emitter em, int lit_node) → Operand ∪ 
 fn single_neg_operand(mut state.Emitter em, mut state.Routine rt, int inner_node) → Operand {
     let int ity ← hir.expr_ty(em.tree, inner_node)
 
-    if ity ≺ 0 or not types.is_single(em.tree, em.type_nodes, ity) {
+    if ity ≺ 0 or ¬types.is_single(em.tree, em.type_nodes, ity) {
         em.fail_not_yet("single-precision negation requiring conversion")
         return op_err()
     }
@@ -1284,7 +1284,7 @@ fn try_single_comparison(mut state.Emitter em, mut state.Routine rt, int expr_no
     if tag ≡ "path" and ks.length() ≽ 2 {
         let state.NameTy ∪ none lv ← rt.lookup_var(hir.decode_def_id(em.tree, ks[1]))
 
-        if lv not is none {
+        if lv ⊭ none {
             let state.NameTy found ↤ lv
 
             if found.ty.kind ≡ types.TY_SINGLE then return op_slot(found.name, found.ty)
@@ -1307,7 +1307,7 @@ fn comparison_operand(mut state.Emitter em, mut state.Routine rt, int expr_node)
     if ty_id ≽ 0 and types.is_single_operand(em.tree, em.type_nodes, ty_id) {
         let Operand ∪ none found ← try_single_comparison(mut em, mut rt, expr_node)
 
-        if found not is none {
+        if found ⊭ none {
             let Operand out ↤ found
             return out
         }
@@ -1334,15 +1334,15 @@ fn is_cmp_binop(string bop) → bool {
 }
 
 fn try_nil_binary(mut state.Emitter em, mut state.Routine rt, string bop, int left_node, int right_node) → Operand ∪ none {
-    if not is_eq_binop(bop) and bop ≢ "is" and bop ≢ "is-not" then return null
+    if ¬is_eq_binop(bop) and bop ≢ "is" and bop ≢ "is-not" then return null
 
     let bool lnil ← is_nil_literal(em.tree, left_node)
     let bool rnil ← is_nil_literal(em.tree, right_node)
     let bool pos ← bop ≡ "is" or bop ≡ "eq" or bop ≡ "strict-eq"
 
-    if rnil and not lnil then return emit_nil_test(mut em, mut rt, left_node, pos)
+    if rnil and ¬lnil then return emit_nil_test(mut em, mut rt, left_node, pos)
 
-    if lnil and not rnil then return emit_nil_test(mut em, mut rt, right_node, pos)
+    if lnil and ¬rnil then return emit_nil_test(mut em, mut rt, right_node, pos)
 
     return null
 }
@@ -1391,7 +1391,7 @@ fn emit_binary(
 
     let Operand ∪ none nil_res ← try_nil_binary(mut em, mut rt, bop, left_node, right_node)
 
-    if nil_res not is none {
+    if nil_res ⊭ none {
         let Operand out ↤ nil_res
         return out
     }
@@ -1425,7 +1425,7 @@ fn finish_single_binary(mut state.Emitter em, string bop, string sym, Operand l,
         return op_err()
     }
 
-    if not l.ty.is_numeric() or not r.ty.is_numeric() {
+    if ¬l.ty.is_numeric() or ¬r.ty.is_numeric() {
         em.fail_unsupported("arithmetic on non-numeric values")
         return op_err()
     }
@@ -1452,7 +1452,7 @@ fn emit_single_binary(mut state.Emitter em, mut state.Routine rt, string bop, in
     let int lty ← hir.expr_ty(em.tree, left_node)
     let int rty ← hir.expr_ty(em.tree, right_node)
 
-    if lty ≺ 0 or rty ≺ 0 or not types.exact_single_operand(em.tree, em.type_nodes, lty) or not types.exact_single_operand(em.tree, em.type_nodes, rty) {
+    if lty ≺ 0 or rty ≺ 0 or ¬types.exact_single_operand(em.tree, em.type_nodes, lty) or ¬types.exact_single_operand(em.tree, em.type_nodes, rty) {
         em.fail_not_yet("single-precision arithmetic with operands requiring conversion")
         return op_err()
     }
@@ -1472,7 +1472,7 @@ fn opt_equal_helper(mut state.Emitter em, types.Ty ty) → string {
     if ty.sub ≡ types.OPT_ENUM {
         let types.EnumInfo ∪ none eo ← em.named.get_enum(ty.index)
 
-        if eo is none {
+        if eo ⊨ none {
             em.fail_unsupported("invalid enum index")
             return ""
         }
@@ -1484,7 +1484,7 @@ fn opt_equal_helper(mut state.Emitter em, types.Ty ty) → string {
     if ty.sub ≡ types.OPT_RECORD {
         let types.RecordInfo ∪ none ro ← em.named.get_record(ty.index)
 
-        if ro is none {
+        if ro ⊨ none {
             em.fail_unsupported("genus index that does not name a genus")
             return ""
         }
@@ -1533,7 +1533,7 @@ fn emit_opt_equal(mut state.Emitter em, string bop, Operand l, Operand r) → Op
 }
 
 fn emit_arith_binary(mut state.Emitter em, string bop, Operand l, Operand r) → Operand {
-    if not l.ty.is_numeric() or not r.ty.is_numeric() {
+    if ¬l.ty.is_numeric() or ¬r.ty.is_numeric() {
         em.fail_unsupported("arithmetic on non-numeric values")
         return op_err()
     }
@@ -1564,13 +1564,13 @@ fn emit_float_div_operands(Operand l, Operand r) → Operand {
 }
 
 fn emit_true_div_binary(mut state.Emitter em, Operand l, Operand r, int node_ty_id) → Operand {
-    if not l.ty.is_numeric() or not r.ty.is_numeric() {
+    if ¬l.ty.is_numeric() or ¬r.ty.is_numeric() {
         em.fail_unsupported("true division of non-numeric values")
         return op_err()
     }
 
     if node_ty_id ≺ 0 or em.class_of(node_ty_id).kind ≢ types.TY_FLOAT {
-        if not em.has_err() {
+        if ¬em.has_err() {
             em.fail_not_yet("true division with a single-precision result")
         }
 
@@ -1590,7 +1590,7 @@ fn emit_div_binary(mut state.Emitter em, string bop, Operand l, Operand r, int n
             return op_atom("§(§, §)"(names.FLOOR_DIV, l.text, r.text), types.ty_simple(types.TY_INT)).with_fx(l.fx.then(r.fx))
         }
 
-        if not l.ty.is_numeric() or not r.ty.is_numeric() {
+        if ¬l.ty.is_numeric() or ¬r.ty.is_numeric() {
             em.fail_unsupported("division of non-numeric values")
             return op_err()
         }
@@ -1648,7 +1648,7 @@ fn infix(Operand l, string sym, Operand r, int prec, types.Ty ty) → Operand {
 }
 
 fn compare_op(mut state.Emitter em, Operand l, string sym, Operand r) → Operand {
-    if not l.ty.eq_ty(r.ty) or l.ty.kind ≡ types.TY_VOID or l.ty.kind ≡ types.TY_RECORD or l.ty.kind ≡ types.TY_OPTION {
+    if ¬l.ty.eq_ty(r.ty) or l.ty.kind ≡ types.TY_VOID or l.ty.kind ≡ types.TY_RECORD or l.ty.kind ≡ types.TY_OPTION {
         em.fail_not_yet("comparison outside same-family int, float, bool, text, or enum")
         return op_err()
     }
@@ -1688,7 +1688,7 @@ fn opt_present_helper(mut state.Emitter em, types.Ty ty) → string {
     if ty.sub ≡ types.OPT_RECORD {
         let types.RecordInfo ∪ none ro ← em.named.get_record(ty.index)
 
-        if ro is none {
+        if ro ⊨ none {
             em.fail_unsupported("genus index that does not name a genus")
             return ""
         }
@@ -1700,7 +1700,7 @@ fn opt_present_helper(mut state.Emitter em, types.Ty ty) → string {
     if ty.sub ≡ types.OPT_ENUM {
         let types.EnumInfo ∪ none eo ← em.named.get_enum(ty.index)
 
-        if eo is none {
+        if eo ⊨ none {
             em.fail_unsupported("invalid enum index")
             return ""
         }
@@ -1778,7 +1778,7 @@ fn resolve_callee_def(mut state.Emitter em, int callee_node) → int {
 
     let int def_id ← hir.decode_def_id(em.tree, cks[1])
 
-    if em.fns.get("§"(def_id)) is none {
+    if em.fns.get("§"(def_id)) ⊨ none {
         em.fail_not_yet("call of a function outside this module (library or imported)")
         return -1
     }
@@ -1795,7 +1795,7 @@ fn emit_value_call_arg(mut state.Emitter em, mut state.Routine rt, int arg_expr,
     elif pinfo.ty.kind ≡ types.TY_SINGLE {
         let int aty ← hir.expr_ty(em.tree, arg_expr)
 
-        if aty ≺ 0 or not types.is_single_operand(em.tree, em.type_nodes, aty) {
+        if aty ≺ 0 or ¬types.is_single_operand(em.tree, em.type_nodes, aty) {
             em.fail_not_yet("argument requiring conversion to single precision")
             return op_err()
         }
@@ -1854,7 +1854,7 @@ fn emit_call_arg_list(
             return false
         }
 
-        if not hir.is_nil(em.tree, aks[1]) or hir.parse_bool_atom(em.tree, aks[2]) {
+        if ¬hir.is_nil(em.tree, aks[1]) or hir.parse_bool_atom(em.tree, aks[2]) {
             em.fail_not_yet("named or spread call argument")
             return false
         }
@@ -1916,7 +1916,7 @@ fn emit_call(
     mut list<string> rendered ← []
     mut list<effects.Fx> arg_fx ← []
 
-    if not emit_call_arg_list(mut em, mut rt, info, akids, mut rendered, mut arg_fx) then return op_err()
+    if ¬emit_call_arg_list(mut em, mut rt, info, akids, mut rendered, mut arg_fx) then return op_err()
 
     if effects.any_conflict(arg_fx) {
         em.fail_not_yet(effects.ORDER_CONSTRUCT)
@@ -1965,7 +1965,7 @@ fn shared_argument(mut state.Emitter em, state.Routine rt, int arg_expr, types.T
 
         let state.NameTy ∪ none po ← emit_place(mut em, rt, fks[1])
 
-        if po is none then return ""
+        if po ⊨ none then return ""
 
         let state.NameTy p ↤ po
 
@@ -1979,11 +1979,11 @@ fn shared_argument(mut state.Emitter em, state.Routine rt, int arg_expr, types.T
 
     let state.NameTy ∪ none res ← emit_place(mut em, rt, target)
 
-    if res is none then return ""
+    if res ⊨ none then return ""
 
     let state.NameTy place ↤ res
 
-    if not place.ty.eq_ty(slot) {
+    if ¬place.ty.eq_ty(slot) {
         em.fail_not_yet("mutable argument whose slot type differs from the parameter")
         return ""
     }
@@ -2006,7 +2006,7 @@ fn emit_place(mut state.Emitter em, state.Routine rt, int target_node) → state
     if tag ≡ "path" and ks.length() ≽ 2 {
         let state.NameTy ∪ none lv ← rt.lookup_var(hir.decode_def_id(em.tree, ks[1]))
 
-        if lv is none {
+        if lv ⊨ none {
             em.fail_unsupported("reference to a name that is not a local, parameter, or called function")
             return null
         }
@@ -2017,7 +2017,7 @@ fn emit_place(mut state.Emitter em, state.Routine rt, int target_node) → state
     if tag ≡ "field" and ks.length() ≽ 3 {
         let state.NameTy ∪ none bo ← emit_place(mut em, rt, ks[1])
 
-        if bo is none then return null
+        if bo ⊨ none then return null
 
         let state.NameTy base ↤ bo
 
@@ -2028,7 +2028,7 @@ fn emit_place(mut state.Emitter em, state.Routine rt, int target_node) → state
 
         let state.NameTy ∪ none fo ← em.record_field(base.ty.index, hir.unquote_string(em.tree, ks[2]))
 
-        if fo is none then return null
+        if fo ⊨ none then return null
 
         let state.NameTy f ↤ fo
         return state.NameTy { name ← "§.§"(base.name, f.name), ty ← f.ty }

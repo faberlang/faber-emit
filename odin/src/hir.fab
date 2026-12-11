@@ -169,20 +169,20 @@ fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
 fn kids_head_sym(sexp.Tree tree, list<int> ks) → string {
     if ks.length() ≡ 0 then return ""
 
-    if not sexp.is_symbol(tree, ks[0]) then return ""
+    if ¬sexp.is_symbol(tree, ks[0]) then return ""
 
     return sexp.text(tree, ks[0])
 }
 
 @ public
 fn head_sym(sexp.Tree tree, int id) → string {
-    if not sexp.is_list(tree, id) then return ""
+    if ¬sexp.is_list(tree, id) then return ""
 
     let list<int> kids ← sexp.kids_of(tree, id)
 
     if kids.length() ≡ 0 then return ""
 
-    if not sexp.is_symbol(tree, kids[0]) then return ""
+    if ¬sexp.is_symbol(tree, kids[0]) then return ""
 
     return sexp.text(tree, kids[0])
 }
@@ -194,7 +194,7 @@ fn is_nil(sexp.Tree tree, int id) → bool {
 
 @ public
 fn is_true(sexp.Tree tree, int id) → bool {
-    if not sexp.is_symbol(tree, id) then return false
+    if ¬sexp.is_symbol(tree, id) then return false
 
     let string t ← sexp.text(tree, id)
     return t ≡ "#true" or t ≡ "#t"
@@ -229,7 +229,7 @@ fn parse_i128_atom(sexp.Tree tree, int id) → i128 {
 # emission; a non-list node cannot contain a matching pattern.
 @ public
 fn scan_family_pattern(sexp.Tree tree, int id) → bool {
-    if not sexp.is_list(tree, id) then return false
+    if ¬sexp.is_list(tree, id) then return false
 
     let list<int> ks ← sexp.kids_of(tree, id)
 

@@ -89,7 +89,7 @@ main {
 
     let lower.EmitOutput res ← lower.emit_hir_tree(htree)
 
-    if not res.ok {
+    if ¬res.ok {
         let string cat ← when res.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
         protocol.write_refusal("refusal", cat, res.err_issue, res.err_shape, res.err_msg)
         process.exit_process(2)

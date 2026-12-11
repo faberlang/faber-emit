@@ -20,7 +20,7 @@ main {
             score ← score + 1
         }
 
-        if not even or i ≡ 7 {
+        if ¬even or i ≡ 7 {
             score ← score + 10
         }
     }

@@ -135,7 +135,7 @@ class Listing {
             mut string line_text ← item.text
 
             if item.kind ≡ ITEM_JUMP {
-                if not (item.target ∈ numbers) {
+                if ¬(item.target ∈ numbers) {
                     self.err_category ← "unsupported"
                     self.err_shape ← "jump to a block with no code"
                     return ""

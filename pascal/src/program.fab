@@ -69,7 +69,7 @@ fn validate_artifact_module(sexp.Tree tree, int root, int mod_node, list<int> ty
 
     let types.GateResult gate ← types.check_int_width_gate(tree, root, type_nodes)
 
-    if not gate.ok then return emit_err(gate.issue, gate.shape, gate.message)
+    if ¬gate.ok then return emit_err(gate.issue, gate.shape, gate.message)
 
     if hir.has_family_pattern(tree, mod_node) {
         return emit_err(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target pascal: family pattern")
@@ -81,7 +81,7 @@ fn validate_artifact_module(sexp.Tree tree, int root, int mod_node, list<int> ty
         return emit_err("pascal_schema_error", "module", "malformed (module ...) section in HIR artifact")
     }
 
-    if not hir.is_nil(tree, mks[4]) or hir.parse_bool_atom(tree, mks[5]) or hir.kids_or_empty(tree, mks[3]).length() ≻ 1 {
+    if ¬hir.is_nil(tree, mks[4]) or hir.parse_bool_atom(tree, mks[5]) or hir.kids_or_empty(tree, mks[3]).length() ≻ 1 {
         return emit_err(protocol.ISSUE_NOT_YET, "entry with arguments, async, or annotations", "unsupported on target pascal: entry with arguments, async, or annotations")
     }
 
@@ -164,7 +164,7 @@ fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
     let list<int> type_nodes ← hir.extract_type_nodes(tree, root)
     let EmitOutput ∪ none err ← validate_artifact_module(tree, root, mod_node, type_nodes)
 
-    if err not is none {
+    if err ⊭ none {
         let EmitOutput out ↤ err
         return out
     }
@@ -206,7 +206,7 @@ fn check_item_annotations(mut state.Emitter em, int annots_node) → bool {
     let list<int> annots ← hir.kids_or_empty(em.tree, annots_node)
 
     for range 1 ‥ annots.length() let i {
-        if not benign_annotation(em.tree, annots[i]) {
+        if ¬benign_annotation(em.tree, annots[i]) {
             em.fail_not_yet("annotation")
             return false
         }
@@ -226,10 +226,10 @@ fn collect_one_item(
         case "function" {
             let list<int> fks ← hir.kids_or_empty(em.tree, payload)
             let list<int> flags ← hir.kids_or_empty(em.tree, fks[9])
-            let bool has_test ← fks.length() ≽ 11 and not hir.is_nil(em.tree, fks[10])
+            let bool has_test ← fks.length() ≽ 11 and ¬hir.is_nil(em.tree, fks[10])
             let bool is_fw_template ← flags.length() ≽ 9 and hir.parse_bool_atom(em.tree, flags[8])
 
-            if not has_test and not is_fw_template {
+            if ¬has_test and ¬is_fw_template {
                 fn_items.append(effects.FnEntry { def_id ← def_id, fn_node ← payload })
             }
         }
@@ -246,7 +246,7 @@ fn collect_one_item(
         }
         case "schema" { em.fail_not_yet("schema declaration") }
         case "import" {
-            if not is_console_import(em.tree, payload) {
+            if ¬is_console_import(em.tree, payload) {
                 em.fail_not_yet("import (library modules)")
             }
         }
@@ -267,7 +267,7 @@ fn collect_items(
 
         if ks.length() ≺ 5 then continue
 
-        if not check_item_annotations(mut em, ks[3]) then return
+        if ¬check_item_annotations(mut em, ks[3]) then return
 
         let int def_id ← hir.decode_def_id(em.tree, ks[2])
         collect_one_item(mut em, def_id, ks[4], mut fn_items, mut const_items)
@@ -282,7 +282,7 @@ fn validate_const_cls(mut state.Emitter em, list<int> cks) → types.Ty {
         return types.ty_simple(types.TY_ERR)
     }
 
-    let int slot_ty ← when not hir.is_nil(em.tree, cks[2]) then hir.parse_int_atom(em.tree, cks[2]) else hir.expr_ty(em.tree, cks[3])
+    let int slot_ty ← when ¬hir.is_nil(em.tree, cks[2]) then hir.parse_int_atom(em.tree, cks[2]) else hir.expr_ty(em.tree, cks[3])
 
     if slot_ty ≺ 0 {
         em.fail_unsupported("module constant without a resolved type")
@@ -312,7 +312,7 @@ fn emit_one_constant(mut state.Emitter em, ConstEntry entry, mut list<string> ou
 
     let int val_node ← cks[3]
 
-    if not hir.plain_literal(em.tree, val_node) {
+    if ¬hir.plain_literal(em.tree, val_node) {
         em.fail_not_yet("module constant that is not a plain literal")
         return
     }
@@ -359,7 +359,7 @@ fn render_opt_nil_constant(mut state.Emitter em, types.Ty cls) → string {
     if cls.sub ≡ types.OPT_ENUM {
         let types.EnumInfo ∪ none eo ← em.named.get_enum(cls.index)
 
-        if eo not is none {
+        if eo ⊭ none {
             let types.EnumInfo einfo ↤ eo
 
             if einfo.members.length() ≻ 0 then return "(faber_some: False; faber_val: §)"(einfo.members[0].pascal_name)
@@ -400,7 +400,7 @@ fn render_opt_payload_constant(
 
     if em.has_err() then return ""
 
-    if not val.ty.eq_ty(cls.opt_payload_value()) or val.fx.halts or em.helper_count() ≢ before_helpers {
+    if ¬val.ty.eq_ty(cls.opt_payload_value()) or val.fx.halts or em.helper_count() ≢ before_helpers {
         em.fail_not_yet("module constant that is not a plain literal")
         return ""
     }
@@ -427,7 +427,7 @@ fn render_opt_constant_value(
     if cls.sub ≡ types.OPT_SINGLE {
         let f64 ∪ none rounded ← hir.constant_single(em.tree, val_node)
 
-        if rounded is none {
+        if rounded ⊨ none {
             em.fail_not_yet("single-precision optional module constant")
             return ""
         }
@@ -439,7 +439,7 @@ fn render_opt_constant_value(
     if cls.sub ≡ types.OPT_NARROW {
         let int ∪ none iv ← hir.constant_integer(em.tree, val_node)
 
-        if iv not is none {
+        if iv ⊭ none {
             let int v ↤ iv
 
             if v ≽ types.narrow_lo(cls.index) and v ≼ types.narrow_hi(cls.index) then return "(faber_some: True; faber_val: §)"(v)
@@ -464,7 +464,7 @@ fn render_constant_value(
     if cls.kind ≡ types.TY_SINGLE {
         let f64 ∪ none rounded ← hir.constant_single(em.tree, val_node)
 
-        if rounded is none {
+        if rounded ⊨ none {
             em.fail_not_yet("single-precision module constant")
             return ""
         }
@@ -477,7 +477,7 @@ fn render_constant_value(
 
     if em.has_err() then return ""
 
-    if not val.ty.eq_ty(cls.value_ty()) or val.fx.halts or em.helper_count() ≢ before_helpers {
+    if ¬val.ty.eq_ty(cls.value_ty()) or val.fx.halts or em.helper_count() ≢ before_helpers {
         em.fail_not_yet("module constant that is not a plain literal")
         return ""
     }
@@ -495,7 +495,7 @@ fn claim_function_names(
         let string fname ← em.scope.claim(hir.unquote_string(em.tree, fks[1]))
         mut types.Ty ret ← types.ty_simple(types.TY_VOID)
 
-        if not hir.is_nil(em.tree, fks[5]) {
+        if ¬hir.is_nil(em.tree, fks[5]) {
             let int rty_id ← hir.parse_int_atom(em.tree, fks[5])
             ret ← when types.is_single(em.tree, em.type_nodes, rty_id) then types.ty_simple(types.TY_SINGLE) else em.class_of(rty_id)
 
@@ -507,7 +507,7 @@ fn claim_function_names(
         if em.has_err() then return
 
         let string key ← "§"(entry.def_id)
-        let effects.FnEffects fx ← when fx_map.get(key) not is none then fx_map[key] else effects.FnEffects { io ← false, halts ← false, shared ← false }
+        let effects.FnEffects fx ← when fx_map.get(key) ⊭ none then fx_map[key] else effects.FnEffects { io ← false, halts ← false, shared ← false }
         em.fns[key] ← state.FnInfo { name ← fname, ret ← ret, params ← params, fx ← fx }
     }
 }
@@ -521,7 +521,7 @@ fn collect_one_param(mut state.Emitter em, int pnode) → state.ParamInfo ∪ no
 
     if pks.length() ≺ 8 then return null
 
-    if hir.parse_bool_atom(em.tree, pks[5]) or hir.parse_bool_atom(em.tree, pks[6]) or not hir.is_nil(em.tree, pks[7]) {
+    if hir.parse_bool_atom(em.tree, pks[5]) or hir.parse_bool_atom(em.tree, pks[6]) or ¬hir.is_nil(em.tree, pks[7]) {
         em.fail_not_yet("optional or defaulted parameter")
         return null
     }
@@ -553,7 +553,7 @@ fn collect_param_infos(mut state.Emitter em, int params_node) → list<state.Par
 
         if em.has_err() then return []
 
-        if po not is none {
+        if po ⊭ none {
             let state.ParamInfo p ↤ po
             out.append(p)
         }
@@ -576,7 +576,7 @@ fn validate_function_node(mut state.Emitter em, list<int> fks) → bool {
         return false
     }
 
-    if not hir.is_nil(em.tree, fks[6]) {
+    if ¬hir.is_nil(em.tree, fks[6]) {
         em.fail_not_yet("error channel (failable function)")
         return false
     }
@@ -593,7 +593,7 @@ fn validate_function_node(mut state.Emitter em, list<int> fks) → bool {
         return false
     }
 
-    if (fks.length() ≽ 11 and not hir.is_nil(em.tree, fks[10])) or not hir.is_nil(em.tree, fks[4]) {
+    if (fks.length() ≽ 11 and ¬hir.is_nil(em.tree, fks[10])) or ¬hir.is_nil(em.tree, fks[4]) {
         em.fail_not_yet("test or command-line entry function")
         return false
     }
@@ -609,11 +609,11 @@ fn validate_function_node(mut state.Emitter em, list<int> fks) → bool {
 fn emit_function(mut state.Emitter em, int def_id, int fn_node) → EmittedFn {
     let list<int> fks ← hir.kids_or_empty(em.tree, fn_node)
 
-    if not validate_function_node(mut em, fks) then return empty_emitted_fn(def_id)
+    if ¬validate_function_node(mut em, fks) then return empty_emitted_fn(def_id)
 
     let string fkey ← "§"(def_id)
 
-    if em.fns.get(fkey) is none {
+    if em.fns.get(fkey) ⊨ none {
         em.fail_unsupported("unregistered function")
         return empty_emitted_fn(def_id)
     }
@@ -656,7 +656,7 @@ fn emit_entry(mut state.Emitter em, int entry_node) → EntryResult {
     mut state.CodeWriter w ← state.new_writer()
     w.indent()
 
-    if not hir.is_nil(em.tree, entry_node) {
+    if ¬hir.is_nil(em.tree, entry_node) {
         stmt.emit_block(mut em, mut w, mut rt, entry_node, false)
     }
 

@@ -138,7 +138,7 @@ class OdinEmitter {
     }
 
     fn operand_int(i128 value) → exact.Operand {
-        if not exact.in_exact_cap(value) {
+        if ¬exact.in_exact_cap(value) {
             let _ ? ← self.fail_unsupported("integer constant beyond the 64-bit representation cap")
             return self.dummy_op()
         }
@@ -267,7 +267,7 @@ class OdinEmitter {
     }
 
     fn emit_folded_binary(string op, exact.Operand l, exact.Operand r) → exact.Operand {
-        if not l.has_const or not r.has_const {
+        if ¬l.has_const or ¬r.has_const {
             if l.int_repr ≡ exact.REPR_EXACT or r.int_repr ≡ exact.REPR_EXACT {
                 return self.emit_exact_binary(op, l, r)
             }
@@ -296,7 +296,7 @@ class OdinEmitter {
 
         if self.has_err() then return self.dummy_op()
 
-        if not exact.is_folding_op(op) {
+        if ¬exact.is_folding_op(op) {
             let _ ? ← self.fail_not_yet(hir.binary_name(op))
             return self.dummy_op()
         }
@@ -398,9 +398,9 @@ class OdinEmitter {
     }
 
     fn emit_conversion(mut list<string> out, list<int> kk) → exact.Operand {
-        let bool is_implicit ← hir.is_nil(self.tree, kk[4]) and hir.is_nil(self.tree, kk[5]) and not hir.is_nil(self.tree, kk[6])
+        let bool is_implicit ← hir.is_nil(self.tree, kk[4]) and hir.is_nil(self.tree, kk[5]) and ¬hir.is_nil(self.tree, kk[6])
 
-        if not is_implicit {
+        if ¬is_implicit {
             let _ ? ← self.fail_not_yet("value conversion")
             return self.dummy_op()
         }
@@ -524,7 +524,7 @@ class OdinEmitter {
         let list<int> rk ← sexp.kids_of(self.tree, range_expr_id)
         let int kind_id ← rk[4]
 
-        if not self.validate_axis_head(kind_id, binding_ty_id) then return exact.empty_axis()
+        if ¬self.validate_axis_head(kind_id, binding_ty_id) then return exact.empty_axis()
 
         let list<int> kk ← sexp.kids_of(self.tree, kind_id)
         let bool implied_start ← hir.is_true(self.tree, kk[4])
@@ -548,7 +548,7 @@ class OdinEmitter {
 
         let string magnitude ← step_temp ≢ "" ✓ step_temp ✗ "1"
 
-        if not implied_start {
+        if ¬implied_start {
             let string asc ← self.claim("r§_asc"(index))
             out.append("\t§: bool = § <= §\n"(asc, start_temp, end_temp))
             return exact.build_explicit_axis(binder, start_temp, end_temp, asc, magnitude, inclusive)
@@ -560,13 +560,13 @@ class OdinEmitter {
     fn reduction_supported(string op, list<int> kk) → bool {
         let bool op_ok ← op ≡ "sum" or op ≡ "product" or op ≡ "count"
 
-        if not op_ok then return false
+        if ¬op_ok then return false
 
-        if op ≡ "count" and not hir.is_nil(self.tree, kk[10]) then return false
+        if op ≡ "count" and ¬hir.is_nil(self.tree, kk[10]) then return false
 
         if sexp.kids_of(self.tree, kk[3]).length() ≻ 1 or sexp.kids_of(self.tree, kk[4]).length() ≻ 1 then return false
 
-        return hir.is_nil(self.tree, kk[6]) and not hir.is_true(self.tree, kk[7]) and hir.is_nil(self.tree, kk[9]) and hir.is_nil(self.tree, kk[11])
+        return hir.is_nil(self.tree, kk[6]) and ¬hir.is_true(self.tree, kk[7]) and hir.is_nil(self.tree, kk[9]) and hir.is_nil(self.tree, kk[11])
     }
 
     fn extract_reduction_return(int body_id) → int {
@@ -581,7 +581,7 @@ class OdinEmitter {
             let string stag ← sexp.is_list(self.tree, skind) and rtk.length() ≻ 0 and sexp.is_symbol(self.tree, rtk[0]) ✓ sexp.text(self.tree, rtk[0]) ✗ ""
 
             if stag ≡ "return" {
-                if not hir.is_nil(self.tree, rtk[1]) and returned ≺ 0 {
+                if ¬hir.is_nil(self.tree, rtk[1]) and returned ≺ 0 {
                     returned ← rtk[1]
                 }
                 else {
@@ -603,7 +603,7 @@ class OdinEmitter {
     }
 
     fn emit_reduction_term(mut list<string> body_parts, string op, int body_id, string binder) → string {
-        if not hir.is_nil(self.tree, body_id) {
+        if ¬hir.is_nil(self.tree, body_id) {
             let int returned ← self.extract_reduction_return(body_id)
 
             if self.has_err() then return ""
@@ -630,13 +630,13 @@ class OdinEmitter {
         let list<int> kk ← sexp.kids_of(self.tree, ek[4])
         let string op ← hir.head_sym(self.tree, kk[1])
 
-        if not self.reduction_supported(op, kk) {
+        if ¬self.reduction_supported(op, kk) {
             let _ ? ← self.fail_not_yet("reduction")
             return self.dummy_op()
         }
 
-        let bool has_binding ← not hir.is_nil(self.tree, kk[8])
-        let bool has_body ← not hir.is_nil(self.tree, kk[10])
+        let bool has_binding ← ¬hir.is_nil(self.tree, kk[8])
+        let bool has_body ← ¬hir.is_nil(self.tree, kk[10])
 
         if has_binding ≢ has_body {
             let _ ? ← self.fail_unsupported("range reduction with incomplete body metadata")
@@ -650,7 +650,7 @@ class OdinEmitter {
             return self.dummy_op()
         }
 
-        if hir.is_nil(self.tree, ek[3]) or not hir.is_reduction_int_type(self.tree, self.type_nodes, hir.parse_int_atom(self.tree, ek[3])) {
+        if hir.is_nil(self.tree, ek[3]) or ¬hir.is_reduction_int_type(self.tree, self.type_nodes, hir.parse_int_atom(self.tree, ek[3])) {
             let _ ? ← self.fail_unsupported("conversion between value classes")
             return self.dummy_op()
         }
@@ -802,7 +802,7 @@ class OdinEmitter {
                 let string cmp ← axis.extent_inclusive ✓ ">=" ✗ ">"
                 active ← "§ § 0"(axis.extent_end, cmp)
             }
-            elif not axis.extent_inclusive {
+            elif ¬axis.extent_inclusive {
                 active ← "§ != §"(axis.extent_start, axis.extent_end)
             }
 
@@ -838,7 +838,7 @@ class OdinEmitter {
             return
         }
 
-        if not hir.is_nil(self.tree, kk[5]) or not hir.is_nil(self.tree, kk[6]) {
+        if ¬hir.is_nil(self.tree, kk[5]) or ¬hir.is_nil(self.tree, kk[6]) {
             let _ ? ← self.fail_not_yet("conditional")
             return
         }
@@ -879,7 +879,7 @@ class OdinEmitter {
         mut list<string> body_parts ← []
         self.emit_block(mut body_parts, kk[7])
 
-        if not self.has_err() {
+        if ¬self.has_err() {
             exact.emit_lockstep_loop(mut out, axes, coord_name, body_parts.join(""))
         }
 
@@ -890,14 +890,14 @@ class OdinEmitter {
         let string mode ← sexp.text(self.tree, kk[1])
         let int iter_id ← kk[7]
         let list<int> iter_kids ← sexp.kids_of(self.tree, iter_id)
-        let bool ok_head ← mode ≡ "range" and hir.is_nil(self.tree, kk[3]) and sexp.kids_of(self.tree, kk[2]).length() ≡ 1 and not hir.is_true(self.tree, kk[12]) and hir.head_sym(self.tree, iter_kids[4]) ≡ "range"
+        let bool ok_head ← mode ≡ "range" and hir.is_nil(self.tree, kk[3]) and sexp.kids_of(self.tree, kk[2]).length() ≡ 1 and ¬hir.is_true(self.tree, kk[12]) and hir.head_sym(self.tree, iter_kids[4]) ≡ "range"
 
-        if not ok_head {
+        if ¬ok_head {
             let _ ? ← self.fail_not_yet("iteration loop")
             return
         }
 
-        if not hir.is_nil(self.tree, kk[9]) or not hir.is_nil(self.tree, kk[10]) {
+        if ¬hir.is_nil(self.tree, kk[9]) or ¬hir.is_nil(self.tree, kk[10]) {
             let _ ? ← self.fail_not_yet("conditional")
             return
         }
@@ -914,7 +914,7 @@ class OdinEmitter {
         mut list<string> body_parts ← []
         self.emit_block(mut body_parts, kk[11])
 
-        if not self.has_err() {
+        if ¬self.has_err() {
             exact.emit_axis_nest(mut out, [axis], body_parts.join(""))
         }
 
@@ -941,7 +941,7 @@ class OdinEmitter {
         mut list<string> body_parts ← []
         self.emit_block(mut body_parts, kk[3])
 
-        if not self.has_err() {
+        if ¬self.has_err() {
             exact.emit_axis_nest(mut out, axes, body_parts.join(""))
         }
 
@@ -964,12 +964,12 @@ class OdinEmitter {
     }
 
     fn resolve_local_type(int ty_atom, int init_id) → int {
-        if not hir.is_nil(self.tree, ty_atom) then return hir.parse_int_atom(self.tree, ty_atom)
+        if ¬hir.is_nil(self.tree, ty_atom) then return hir.parse_int_atom(self.tree, ty_atom)
 
-        if not hir.is_nil(self.tree, init_id) {
+        if ¬hir.is_nil(self.tree, init_id) {
             let list<int> ik ← sexp.kids_of(self.tree, init_id)
 
-            if not hir.is_nil(self.tree, ik[3]) then return hir.parse_int_atom(self.tree, ik[3])
+            if ¬hir.is_nil(self.tree, ik[3]) then return hir.parse_int_atom(self.tree, ik[3])
         }
 
         return -1
@@ -978,7 +978,7 @@ class OdinEmitter {
     fn emit_local(mut list<string> out, int local_id) → void {
         let list<int> lk ← sexp.kids_of(self.tree, local_id)
 
-        if hir.is_true(self.tree, lk[6]) or hir.is_true(self.tree, lk[7]) or not hir.is_nil(self.tree, lk[8]) {
+        if hir.is_true(self.tree, lk[6]) or hir.is_true(self.tree, lk[7]) or ¬hir.is_nil(self.tree, lk[8]) {
             let _ ? ← self.fail_not_yet("await or runtime-provided binding")
             return
         }
@@ -1011,7 +1011,7 @@ class OdinEmitter {
         let exact.Operand val ← class_ty ≡ hir.TY_INT ✓ self.narrow_i64(val0) ✗ val0
         let string name ← self.claim("l_§"(sexp.text(self.tree, lk[2])))
         out.append("\t§: § = §\n"(name, exact.odin_type_name(class_ty), val.text))
-        let bool keep_const ← not hir.is_true(self.tree, lk[5]) and val.has_const
+        let bool keep_const ← ¬hir.is_true(self.tree, lk[5]) and val.has_const
         self.locals[hir.def_key(self.tree, lk[1])] ← exact.Local {
             name = name,
             ty = class_ty,
@@ -1056,12 +1056,12 @@ class OdinEmitter {
         let list<int> bk ← sexp.kids_of(self.tree, block_id)
         let list<int> stmts ← sexp.kids_of(self.tree, bk[1])
 
-        if not hir.is_nil(self.tree, bk[2]) {
+        if ¬hir.is_nil(self.tree, bk[2]) {
             let _ ? ← self.fail_not_yet("block value expression")
             return
         }
 
-        if not hir.is_nil(self.tree, bk[5]) {
+        if ¬hir.is_nil(self.tree, bk[5]) {
             let _ ? ← self.fail_not_yet("breakable fac block")
             return
         }
@@ -1095,7 +1095,7 @@ class OdinEmitter {
         }
 
         let list<int> mk ← sexp.kids_of(self.tree, mod_id)
-        let bool bad_entry ← not hir.is_nil(self.tree, mk[4]) or hir.is_true(self.tree, mk[5]) or sexp.kids_of(self.tree, mk[3]).length() ≻ 1
+        let bool bad_entry ← ¬hir.is_nil(self.tree, mk[4]) or hir.is_true(self.tree, mk[5]) or sexp.kids_of(self.tree, mk[3]).length() ≻ 1
 
         if bad_entry {
             let _ ? ← self.fail_not_yet("entry with arguments, async, or annotations")
@@ -1108,7 +1108,7 @@ class OdinEmitter {
 
         mut list<string> body ← []
 
-        if not hir.is_nil(self.tree, mk[2]) {
+        if ¬hir.is_nil(self.tree, mk[2]) {
             self.emit_block(mut body, mk[2])
 
             if self.has_err() then return ""

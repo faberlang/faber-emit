@@ -19,7 +19,7 @@ fn capabilities_json() → string {
   "supports_run": false,
   "input_tiers": ["hir", "mir"],
   "schema_versions": {
-    "hir": 153,
+    "hir": 158,
     "mir": 2
   },
   "mir_options": {
@@ -35,7 +35,7 @@ fn read_all_stdin() → string {
     for ∞ {
         let string ∪ none next ← console.read_line()
 
-        if next is none {
+        if next ⊨ none {
             break
         }
 

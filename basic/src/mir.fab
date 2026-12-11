@@ -78,18 +78,18 @@ fn scalar_debug_name(int sc) → string {
 
 @ public
 fn head_sym(sexp.Tree tree, int id) → string {
-    if id ≺ 0 or not sexp.is_list(tree, id) then return ""
+    if id ≺ 0 or ¬sexp.is_list(tree, id) then return ""
 
     let list<int> ks ← sexp.kids_of(tree, id)
 
-    if ks.length() ≡ 0 or not sexp.is_symbol(tree, ks[0]) then return ""
+    if ks.length() ≡ 0 or ¬sexp.is_symbol(tree, ks[0]) then return ""
 
     return sexp.text(tree, ks[0])
 }
 
 @ public
 fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
-    if parent_id ≺ 0 or not sexp.is_list(tree, parent_id) then return -1
+    if parent_id ≺ 0 or ¬sexp.is_list(tree, parent_id) then return -1
 
     let list<int> ks ← sexp.kids_of(tree, parent_id)
 
@@ -105,7 +105,7 @@ fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
 # Read a named field value from a serde-encoded MIR struct `((k v) (k v) ...)`.
 @ public
 fn field_val(sexp.Tree tree, int struct_id, string name) → int {
-    if struct_id ≺ 0 or not sexp.is_list(tree, struct_id) then return -1
+    if struct_id ≺ 0 or ¬sexp.is_list(tree, struct_id) then return -1
 
     let list<int> pairs ← sexp.kids_of(tree, struct_id)
 
@@ -133,11 +133,11 @@ fn variant_tag(sexp.Tree tree, int id) → string {
 # Inner value of a serde newtype variant `(Variant (newtype inner))`.
 @ public
 fn variant_newtype(sexp.Tree tree, int id) → int {
-    if id ≺ 0 or not sexp.is_list(tree, id) then return -1
+    if id ≺ 0 or ¬sexp.is_list(tree, id) then return -1
 
     let list<int> ks ← sexp.kids_of(tree, id)
 
-    if ks.length() ≺ 2 or not sexp.is_list(tree, ks[1]) then return -1
+    if ks.length() ≺ 2 or ¬sexp.is_list(tree, ks[1]) then return -1
 
     let list<int> inner ← sexp.kids_of(tree, ks[1])
 
@@ -149,11 +149,11 @@ fn variant_newtype(sexp.Tree tree, int id) → int {
 # Struct field list of a serde struct variant `(Variant (struct ((k v) ...)))`.
 @ public
 fn variant_struct(sexp.Tree tree, int id) → int {
-    if id ≺ 0 or not sexp.is_list(tree, id) then return -1
+    if id ≺ 0 or ¬sexp.is_list(tree, id) then return -1
 
     let list<int> ks ← sexp.kids_of(tree, id)
 
-    if ks.length() ≺ 2 or not sexp.is_list(tree, ks[1]) then return -1
+    if ks.length() ≺ 2 or ¬sexp.is_list(tree, ks[1]) then return -1
 
     let list<int> inner ← sexp.kids_of(tree, ks[1])
 
@@ -169,7 +169,7 @@ fn is_nil(sexp.Tree tree, int id) → bool {
 
 @ public
 fn is_true(sexp.Tree tree, int id) → bool {
-    if id ≺ 0 or not sexp.is_symbol(tree, id) then return false
+    if id ≺ 0 or ¬sexp.is_symbol(tree, id) then return false
 
     let string t ← sexp.text(tree, id)
     return t ≡ "#true" or t ≡ "#t"
@@ -238,7 +238,7 @@ fn extract_display_tokens(sexp.Tree htree, int hroot) → list<string> {
 # Extract `(indices ...)` and `(types ...)` child lists from HIR `(type-table ...)`.
 @ public
 fn extract_list_tail(sexp.Tree tree, int list_id) → list<int> {
-    if list_id ≺ 0 or not sexp.is_list(tree, list_id) then return []
+    if list_id ≺ 0 or ¬sexp.is_list(tree, list_id) then return []
 
     let list<int> ks ← sexp.kids_of(tree, list_id)
     mut list<int> out ← []
@@ -598,7 +598,7 @@ fn classify_kind(sexp.Tree htree, list<int> type_nodes, list<int> index_nodes, i
 
         if elem.kind ≡ KIND_ERR then return elem
 
-        if not is_numeric_scalar(elem.scalar) or elem.scalar ≡ SCALAR_EXACT_INT then return err_class("not_yet", "tensor of non-numeric elements")
+        if ¬is_numeric_scalar(elem.scalar) or elem.scalar ≡ SCALAR_EXACT_INT then return err_class("not_yet", "tensor of non-numeric elements")
 
         let bool sized ← is_sized_integer(htree, type_nodes, elem_id)
         let list<int> dims ← resolve_shape_dims(htree, index_nodes, shape_id)

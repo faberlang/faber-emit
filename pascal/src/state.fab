@@ -146,7 +146,7 @@ class Routine {
     }
 
     fn is_copy(int def_id) → bool {
-        return self.copies.get("§"(def_id)) not is none
+        return self.copies.get("§"(def_id)) ⊭ none
     }
 
     fn lookup_var(int def_id) → NameTy ∪ none {
@@ -249,7 +249,7 @@ class Emitter {
     }
 
     fn has_helper(int h) → bool {
-        return self.used_helpers.get("§"(h)) not is none
+        return self.used_helpers.get("§"(h)) ⊭ none
     }
 
     fn helper_count() → int {
@@ -269,7 +269,7 @@ class Emitter {
     fn record_field(int rec_idx, string field_name) → NameTy ∪ none {
         let types.RecordInfo ∪ none ro ← self.named.get_record(rec_idx)
 
-        if ro is none {
+        if ro ⊨ none {
             self.fail_unsupported("genus index that does not name a genus")
             return null
         }
@@ -290,7 +290,7 @@ class Emitter {
         if cls.kind ≡ types.TY_RECORD {
             let types.RecordInfo ∪ none ro ← self.named.get_record(cls.index)
 
-            if ro not is none {
+            if ro ⊭ none {
                 let types.RecordInfo rec ↤ ro
                 return "§(§)"(rec.copy_fn, val_text)
             }
@@ -298,7 +298,7 @@ class Emitter {
         elif cls.kind ≡ types.TY_OPTION and cls.sub ≡ types.OPT_RECORD {
             let types.RecordInfo ∪ none ro ← self.named.get_record(cls.index)
 
-            if ro not is none {
+            if ro ⊭ none {
                 let types.RecordInfo rec ↤ ro
                 return "§(§)"(rec.copy_optional, val_text)
             }
@@ -317,7 +317,7 @@ class Emitter {
         if opt_ty.sub ≡ types.OPT_ENUM {
             let types.EnumInfo ∪ none eo ← self.named.get_enum(opt_ty.index)
 
-            if eo is none {
+            if eo ⊨ none {
                 self.fail_unsupported("invalid enum index")
                 return ""
             }
@@ -329,7 +329,7 @@ class Emitter {
         if opt_ty.sub ≡ types.OPT_RECORD {
             let types.RecordInfo ∪ none ro ← self.named.get_record(opt_ty.index)
 
-            if ro is none {
+            if ro ⊨ none {
                 self.fail_unsupported("genus index that does not name a genus")
                 return ""
             }
