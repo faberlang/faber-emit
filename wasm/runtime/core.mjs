@@ -66,7 +66,7 @@ function formatTemplate(template, args) {
   return out;
 }
 
-export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
+export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external = null } = {}) {
   let instanceRef = null;
   const getMemory = () => instanceRef?.exports?.memory ?? null;
   const texts = createTextStore(getMemory);
@@ -419,6 +419,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
   }
 
   // --- Closed browser seams (GAP-HOST-2): tela|web × dom|canvas2d|audio ---
+  // Providers may be nested (`seams.tela.dom.scope`) or flat (`seams.dom.scope`).
   const ALLOWED_SEAMS = new Set([
     "dom.scope",
     "dom.text_set",
@@ -430,12 +431,17 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
   ]);
 
   function resolveSeamImport(modName, fieldName) {
-    if ((modName !== "tela" && modName !== "web") || !ALLOWED_SEAMS.has(fieldName)) {
+    if (modName !== "tela" && modName !== "web") {
+      return null;
+    }
+    if (!ALLOWED_SEAMS.has(fieldName)) {
       return null;
     }
     const [family, fnName] = fieldName.split(".");
     const provider = seams?.[modName]?.[family]?.[fnName] ?? seams?.[family]?.[fnName];
-    if (typeof provider !== "function") return null;
+    if (typeof provider !== "function") {
+      throw new Error(`host seam provider missing: ${modName}::${fieldName}`);
+    }
 
     if (fieldName === "dom.scope") {
       return (selH) => handles.alloc({ kind: "seam", value: provider(texts.read(selH)) });
@@ -447,7 +453,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
       return (canvasH) => handles.alloc({ kind: "seam", value: provider(handles.get(canvasH).value) });
     }
     if (fieldName === "canvas2d.fill_rect") {
-      return (ctxH, x, y, w, h) => provider(handles.get(ctxH).value, x, y, w, h);
+      return (ctxH, x, y, w, h) => provider(handles.get(ctxH).value, Number(x), Number(y), Number(w), Number(h));
     }
     if (fieldName === "audio.context") {
       return () => handles.alloc({ kind: "seam", value: provider() });
@@ -455,18 +461,39 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
     if (fieldName === "audio.play") {
       return (ctxH, ptr, count) => {
         const mem = getMemory();
-        const slice = new Float64Array(mem.buffer, ptr >>> 0, count >>> 0);
+        if (!mem) throw new Error("wasm module does not export linear memory");
+        const slice = new Float64Array(mem.buffer, ptr >>> 0, Number(count) >>> 0);
         return provider(handles.get(ctxH).value, slice);
       };
     }
     if (fieldName === "audio.on_ended") {
       return (ctxH, callableId) => {
         const table = instanceRef?.exports?.faber_callables;
-        const cb = table ? () => table.get(callableId - 1)() : () => {};
+        const cb = table
+          ? () => {
+              const fn = table.get(Number(callableId) - 1);
+              if (typeof fn === "function") fn();
+            }
+          : () => {};
         return provider(handles.get(ctxH).value, cb);
       };
     }
-    return null;
+    throw new Error(`host seam provider missing: ${modName}::${fieldName}`);
+  }
+
+  function resolveExternalImport(fieldName) {
+    // Explicit policy: bind only an own `options.external[name]` function
+    // (sibling-alias surface for the JS host); otherwise refuse by identity.
+    // Own-property check: inherited Object.prototype members (toString, …)
+    // must not satisfy the alias-only policy.
+    const alias =
+      external && Object.prototype.hasOwnProperty.call(external, fieldName)
+        ? external[fieldName]
+        : undefined;
+    if (typeof alias === "function") {
+      return alias;
+    }
+    throw new Error(`host faber_external refused: ${fieldName}`);
   }
 
   function buildImportsForModule(mod) {
@@ -482,6 +509,8 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
         fn = resolveAggregateImport(desc.name);
       } else if (desc.module === "tela" || desc.module === "web") {
         fn = resolveSeamImport(desc.module, desc.name);
+      } else if (desc.module === "faber_external") {
+        fn = resolveExternalImport(desc.name);
       }
       if (!fn) {
         throw new Error(`host does not implement: ${desc.module}::${desc.name}`);

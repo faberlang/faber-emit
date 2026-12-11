@@ -110,79 +110,11 @@ def test_refusal():
 
 
 def test_browser_seams_and_fail_closed():
-    script = f"""
-import assert from "node:assert/strict";
-import {{ instantiateFaber as instBrowser }} from {json.dumps(str(RUNTIME_DIR / "browser.mjs"))};
-import {{ instantiateFaber as instHost }} from {json.dumps(str(RUNTIME_DIR / "host.mjs"))};
-
-function uleb(n) {{
-  const out = [];
-  do {{ let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); }} while (n);
-  return out;
-}}
-function str(s) {{ const b = [...Buffer.from(s, "utf8")]; return [...uleb(b.length), ...b]; }}
-function sec(id, body) {{ return [id, ...uleb(body.length), ...body]; }}
-
-// Build minimal wasm module importing tela::dom.scope, tela::dom.text_set,
-// web::canvas2d.context, web::canvas2d.fill_rect, web::audio.context
-function makeSeamWasm(modName, fieldName, params, results) {{
-  const typeSec = sec(1, [2, 0x60, params.length, ...params, results.length, ...results, 0x60, 0, 0]);
-  const impSec = sec(2, [1, ...str(modName), ...str(fieldName), 0x00, 0]);
-  const fnSec = sec(3, [1, 1]);
-  const expSec = sec(7, [1, ...str("main"), 0x00, 1]);
-  const body = [0, 0x0b];
-  const codeSec = sec(10, [1, ...uleb(body.length), ...body]);
-  return new Uint8Array([0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...typeSec, ...impSec, ...fnSec, ...expSec, ...codeSec]);
-}}
-
-// 1. All 7 closed browser seams bind cleanly under tela and web when provided
-const log = [];
-const seams = {{
-  dom: {{
-    scope: (sel) => {{ log.push("scope:" + sel); return {{ tag: sel }}; }},
-    text_set: (node, txt) => {{ log.push("text_set:" + node.tag + "=" + txt); }},
-  }},
-  canvas2d: {{
-    context: (el) => {{ log.push("ctx"); return {{ el }}; }},
-    fill_rect: (ctx, x, y, w, h) => {{ log.push(`rect:${{x}},${{y}},${{w}},${{h}}`); }},
-  }},
-  audio: {{
-    context: () => {{ log.push("audio_ctx"); return {{}}; }},
-    play: (ctx, slice) => {{ log.push("play:" + slice.length); }},
-    on_ended: (ctx, cb) => {{ log.push("on_ended"); cb(); }},
-  }},
-}};
-
-for (const mod of ["tela", "web"]) {{
-  const m1 = makeSeamWasm(mod, "dom.scope", [0x7f], [0x7f]);
-  const m2 = makeSeamWasm(mod, "dom.text_set", [0x7f, 0x7f], []);
-  const m3 = makeSeamWasm(mod, "canvas2d.context", [0x7f], [0x7f]);
-  const m4 = makeSeamWasm(mod, "canvas2d.fill_rect", [0x7f, 0x7c, 0x7c, 0x7c, 0x7c], []);
-  const m5 = makeSeamWasm(mod, "audio.context", [], [0x7f]);
-  const m6 = makeSeamWasm(mod, "audio.play", [0x7f, 0x7f, 0x7f], []);
-  const m7 = makeSeamWasm(mod, "audio.on_ended", [0x7f, 0x7f], []);
-  for (const bytes of [m1, m2, m3, m4, m5, m6, m7]) {{
-    const res = instBrowser(bytes, {{ seams }});
-    assert.ok(res.instance instanceof WebAssembly.Instance);
-  }}
-}}
-
-// 2. Unknown import fails closed before instantiation on both browser.mjs and host.mjs
-const bad = makeSeamWasm("tela", "dom.eval_js", [], []);
-assert.throws(() => instBrowser(bad, {{ seams }}), /host does not implement: tela::dom\\.eval_js/);
-assert.throws(() => instHost(bad), /host does not implement: tela::dom\\.eval_js/);
-
-// 3. Passing an existing WebAssembly.Instance is rejected
-const emptyMod = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
-const inst = new WebAssembly.Instance(new WebAssembly.Module(emptyMod));
-assert.throws(() => instBrowser(inst), TypeError);
-assert.throws(() => instHost(inst), TypeError);
-
-console.log("[PASS] browser seams (7/7 under tela & web) + fail-closed unknown import checks");
-"""
-    r = subprocess.run([NODE, "--input-type=module", "-e", script], capture_output=True, text=True)
+    """GAP-HOST-2: closed seam install, content shapes, missing-provider, faber_external."""
+    script = WASM_DIR / "tests" / "seams_host.mjs"
+    r = subprocess.run([NODE, str(script)], capture_output=True, text=True, cwd=str(WASM_DIR))
     if r.returncode != 0:
-        raise RuntimeError(f"seam test failed:\n{r.stderr}")
+        raise RuntimeError(f"seam test failed:\n{r.stderr}\n{r.stdout}")
     print(r.stdout.strip())
 
 
