@@ -828,15 +828,32 @@ class WasmEmitter {
         }
 
         if lkind ≡ "index" {
-            let list<int> iks ← hir.kids_or_empty(self.htree, lhs_body)
-            self.emit_expr(mut st, iks[1])
-            self.emit_expr(mut st, iks[2])
-            self.emit_expr(mut st, ks[2])
-            st.call(self.mod.imp_array_set)
+            self.emit_index_assign(mut st, lhs_body, ks[2])
             return
         }
 
         self.set_err("wasm_unsupported_assign", lkind, «unsupported assignment target: §»(lkind))
+    }
+
+    fn emit_index_assign(mut FnState st, int idx_body, int rhs_expr) → void {
+        let list<int> iks ← hir.kids_or_empty(self.htree, idx_body)
+        let list<int> cks ← hir.kids_or_empty(self.htree, iks[1])
+        let int cty ← when cks.length() ≽ 4 then hir.parse_int_atom(self.htree, cks[3]) else -1
+        let string ekind ← self.array_elem_kind(cty)
+        self.emit_expr(mut st, iks[1])
+        self.emit_expr(mut st, iks[2])
+        self.emit_expr(mut st, rhs_expr)
+
+        if ekind ≡ "float" {
+            st.call(self.mod.imp_array_set_f64)
+            return
+        }
+
+        if is_i32_handle_kind(ekind) {
+            st.op(binary.OP_I64_EXTEND_I32_S)
+        }
+
+        st.call(self.mod.imp_array_set)
     }
 
     fn emit_field_assign(mut FnState st, int field_body, int rhs_expr) → void {
@@ -1007,6 +1024,59 @@ class WasmEmitter {
         self.set_err("wasm_unsupported_unary", op, «unsupported unary op: §»(op))
     }
 
+    fn emit_short_circuit_bool(mut FnState st, string op, int lhs_node, int rhs_node) → void {
+        self.emit_expr(mut st, lhs_node)
+        st.op(binary.OP_IF)
+        st.op(binary.VAL_I32)
+
+        if op ≡ "and" {
+            self.emit_expr(mut st, rhs_node)
+            st.op(binary.OP_ELSE)
+            st.i32_const(0)
+        }
+        else {
+            st.i32_const(1)
+            st.op(binary.OP_ELSE)
+            self.emit_expr(mut st, rhs_node)
+        }
+
+        st.op(binary.OP_END)
+    }
+
+    fn emit_string_binop(mut FnState st, string op) → void {
+        switch op {
+            case "add" { st.call(self.mod.imp_text_concat) }
+            case "eq" { st.call(self.mod.imp_text_eq) }
+            case "not-eq", "ne" {
+                st.call(self.mod.imp_text_eq)
+                st.op(binary.OP_I32_EQZ)
+            }
+            case "lt" {
+                st.call(self.mod.imp_text_cmp)
+                st.i32_const(0)
+                st.op(binary.OP_I32_LT_S)
+            }
+            case "lt-eq", "le" {
+                st.call(self.mod.imp_text_cmp)
+                st.i32_const(0)
+                st.op(binary.OP_I32_LE_S)
+            }
+            case "gt" {
+                st.call(self.mod.imp_text_cmp)
+                st.i32_const(0)
+                st.op(binary.OP_I32_GT_S)
+            }
+            case "gt-eq", "ge" {
+                st.call(self.mod.imp_text_cmp)
+                st.i32_const(0)
+                st.op(binary.OP_I32_GE_S)
+            }
+            default {
+                self.set_err("wasm_unsupported_binop", op, «unsupported string binary op: §»(op))
+            }
+        }
+    }
+
     fn emit_binary(mut FnState st, int bin_node, int res_ty_id) → void {
         let list<int> ks ← hir.kids_or_empty(self.htree, bin_node)
 
@@ -1016,38 +1086,24 @@ class WasmEmitter {
         let list<int> lks ← hir.kids_or_empty(self.htree, ks[2])
         let int lty ← when lks.length() ≽ 4 then hir.parse_int_atom(self.htree, lks[3]) else res_ty_id
         let string tk ← self.type_kind(lty)
+
+        if tk ≡ "bool" and (op ≡ "and" or op ≡ "or") {
+            self.emit_short_circuit_bool(mut st, op, ks[2], ks[3])
+            return
+        }
+
         self.emit_expr(mut st, ks[2])
         self.emit_expr(mut st, ks[3])
 
-        if tk ≡ "string" {
-            if op ≡ "add" {
-                st.call(self.mod.imp_text_concat)
-                return
-            }
-
-            if op ≡ "eq" {
-                st.call(self.mod.imp_text_eq)
-                return
-            }
-
-            if op ≡ "not-eq" or op ≡ "ne" {
-                st.call(self.mod.imp_text_eq)
-                st.op(binary.OP_I32_EQZ)
-                return
+        switch tk {
+            case "string" { self.emit_string_binop(mut st, op) }
+            case "float" { self.emit_f64_binop(mut st, op) }
+            case "bool" { self.emit_bool_binop(mut st, op) }
+            case "int" { self.emit_i64_binop(mut st, op) }
+            default {
+                self.set_err("wasm_unsupported_binop", «§ §»(tk, op), «unsupported binary op `§` on type kind `§`»(op, tk))
             }
         }
-
-        if tk ≡ "float" {
-            self.emit_f64_binop(mut st, op)
-            return
-        }
-
-        if tk ≡ "bool" {
-            self.emit_bool_binop(mut st, op)
-            return
-        }
-
-        self.emit_i64_binop(mut st, op)
     }
 
     fn emit_i64_floor_div(mut FnState st) → void {
@@ -1341,48 +1397,53 @@ class WasmEmitter {
             }
         }
 
+        self.emit_array_method_call(mut st, mname, ekind)
+    }
+
+    fn emit_array_method_call(mut FnState st, string mname, string ekind) → void {
         let bool narrow ← is_i32_handle_kind(ekind)
+        let bool is_f64 ← ekind ≡ "float"
 
         switch mname {
-            case "appende" {
-                st.call(self.mod.imp_array_push)
+            case "appende", "append", "push" {
+                st.call(when is_f64 then self.mod.imp_array_push_f64 else self.mod.imp_array_push)
                 st.op(binary.OP_DROP)
             }
-            case "append" {
-                st.call(self.mod.imp_array_push)
-                st.op(binary.OP_DROP)
+            case "longitudo", "length" { st.call(self.mod.imp_array_length) }
+            case "inanis", "is_empty" { st.call(self.mod.imp_array_is_empty) }
+            case "continet", "contains" {
+                if is_f64 {
+                    self.set_err("wasm_unsupported_array_method", mname, "contains on list<float> is not yet supported")
+                    return
+                }
+                st.call(self.mod.imp_array_contains)
             }
-            case "push" {
-                st.call(self.mod.imp_array_push)
-                st.op(binary.OP_DROP)
+            case "inversa", "reverse" { st.call(self.mod.imp_array_reverse) }
+            case "ordinata", "sort" { st.call(self.mod.imp_array_sort) }
+            case "summa", "sum" {
+                if is_f64 {
+                    self.set_err("wasm_unsupported_array_method", mname, "sum on list<float> is not yet supported")
+                    return
+                }
+                st.call(self.mod.imp_array_sum_i64)
             }
-            case "longitudo" { st.call(self.mod.imp_array_length) }
-            case "length" { st.call(self.mod.imp_array_length) }
-            case "inanis" { st.call(self.mod.imp_array_is_empty) }
-            case "is_empty" { st.call(self.mod.imp_array_is_empty) }
-            case "continet" { st.call(self.mod.imp_array_contains) }
-            case "contains" { st.call(self.mod.imp_array_contains) }
-            case "inversa" { st.call(self.mod.imp_array_reverse) }
-            case "reverse" { st.call(self.mod.imp_array_reverse) }
-            case "ordinata" { st.call(self.mod.imp_array_sort) }
-            case "sort" { st.call(self.mod.imp_array_sort) }
-            case "summa" { st.call(self.mod.imp_array_sum_i64) }
-            case "sum" { st.call(self.mod.imp_array_sum_i64) }
-            case "prima" {
-                st.call(self.mod.imp_array_first)
-                if narrow then st.op(binary.OP_I32_WRAP_I64)
+            case "prima", "primus", "first" {
+                if is_f64 {
+                    st.call(self.mod.imp_array_first_f64)
+                }
+                else {
+                    st.call(self.mod.imp_array_first)
+                    if narrow then st.op(binary.OP_I32_WRAP_I64)
+                }
             }
-            case "first" {
-                st.call(self.mod.imp_array_first)
-                if narrow then st.op(binary.OP_I32_WRAP_I64)
-            }
-            case "ultima" {
-                st.call(self.mod.imp_array_last)
-                if narrow then st.op(binary.OP_I32_WRAP_I64)
-            }
-            case "last" {
-                st.call(self.mod.imp_array_last)
-                if narrow then st.op(binary.OP_I32_WRAP_I64)
+            case "ultima", "ultimus", "last" {
+                if is_f64 {
+                    st.call(self.mod.imp_array_last_f64)
+                }
+                else {
+                    st.call(self.mod.imp_array_last)
+                    if narrow then st.op(binary.OP_I32_WRAP_I64)
+                }
             }
             default { self.set_err("wasm_unsupported_array_method", mname, «unsupported list method: §»(mname)) }
         }
@@ -1526,11 +1587,17 @@ class WasmEmitter {
             st.local_get(h_loc)
             self.emit_expr(mut st, elk[1])
 
-            if ekind ≡ "string" or ekind ≡ "bool" or ekind ≡ "struct" {
-                st.op(binary.OP_I64_EXTEND_I32_S)
+            if ekind ≡ "float" {
+                st.call(self.mod.imp_array_push_f64)
+            }
+            else {
+                if ekind ≡ "string" or ekind ≡ "bool" or ekind ≡ "struct" {
+                    st.op(binary.OP_I64_EXTEND_I32_S)
+                }
+
+                st.call(self.mod.imp_array_push)
             }
 
-            st.call(self.mod.imp_array_push)
             st.op(binary.OP_DROP)
         }
 
@@ -1544,8 +1611,14 @@ class WasmEmitter {
 
         self.emit_expr(mut st, ks[1])
         self.emit_expr(mut st, ks[2])
-        st.call(self.mod.imp_array_get)
         let string rk ← self.type_kind(res_ty)
+
+        if rk ≡ "float" {
+            st.call(self.mod.imp_array_get_f64)
+            return
+        }
+
+        st.call(self.mod.imp_array_get)
 
         if rk ≡ "string" or rk ≡ "bool" or rk ≡ "struct" {
             st.op(binary.OP_I32_WRAP_I64)

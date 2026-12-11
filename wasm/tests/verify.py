@@ -50,7 +50,16 @@ def test_capabilities():
 def test_fixtures_parity():
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = pathlib.Path(tmp)
-        for name in ["arithmetic", "floor_div_mod", "range_sum", "step_and_desc_range", "records", "strings_and_lists"]:
+        for name in [
+            "arithmetic",
+            "floor_div_mod",
+            "range_sum",
+            "step_and_desc_range",
+            "records",
+            "strings_and_lists",
+            "short_circuit_and_strings",
+            "float_lists",
+        ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
             ref = subprocess.run([FABER, "run", str(fab)], capture_output=True, text=True, check=True)
@@ -77,15 +86,19 @@ def test_fixtures_parity():
 
 
 def test_refusal():
-    fab = FIX_DIR / "reject_union.fab"
-    hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
-    em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
-    assert em.returncode == 2, f"expected exit 2, got {em.returncode}"
-    refusal = json.loads(em.stderr.decode().strip().splitlines()[-1])
-    assert refusal["kind"] == "refusal", refusal
-    assert refusal["target"] == "wasm", refusal
-    assert refusal["issue"] == "wasm_unsupported_item", refusal
-    print(f"[PASS] reject_union.fab refused cleanly (exit 2, issue={refusal['issue']})")
+    for name, expected_issue in [
+        ("reject_union", "wasm_unsupported_item"),
+        ("reject_record_eq", "wasm_unsupported_binop"),
+    ]:
+        fab = FIX_DIR / f"{name}.fab"
+        hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+        em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+        assert em.returncode == 2, f"expected exit 2 for {name}, got {em.returncode}"
+        refusal = json.loads(em.stderr.decode().strip().splitlines()[-1])
+        assert refusal["kind"] == "refusal", refusal
+        assert refusal["target"] == "wasm", refusal
+        assert refusal["issue"] == expected_issue, refusal
+        print(f"[PASS] {name}.fab refused cleanly (exit 2, issue={refusal['issue']})")
 
 
 def test_browser_seams_and_fail_closed():

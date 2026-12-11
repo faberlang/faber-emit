@@ -138,6 +138,11 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
     __faber_rt_v1_text_eq(a, b) {
       return texts.read(a) === texts.read(b) ? 1 : 0;
     },
+    __faber_rt_v1_text_cmp(a, b) {
+      const sa = texts.read(a);
+      const sb = texts.read(b);
+      return sa < sb ? -1 : sa > sb ? 1 : 0;
+    },
     __faber_rt_v1_text_length(h) {
       return BigInt([...texts.read(h)].length);
     },
@@ -227,6 +232,11 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
       arr.items.push(val);
       return h;
     },
+    __faber_rt_v1_array_push_f64(h, val) {
+      const arr = handles.get(h);
+      arr.items.push(val);
+      return h;
+    },
     __faber_rt_v1_array_length(h) {
       return BigInt(handles.get(h).items.length);
     },
@@ -239,7 +249,19 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
       if (i < 0 || i >= arr.items.length) throw new Error(`array index out of bounds: ${i}`);
       return arr.items[i];
     },
+    __faber_rt_v1_array_get_f64(h, idx) {
+      const arr = handles.get(h);
+      const i = Number(idx);
+      if (i < 0 || i >= arr.items.length) throw new Error(`array index out of bounds: ${i}`);
+      return arr.items[i];
+    },
     __faber_rt_v1_array_set(h, idx, val) {
+      const arr = handles.get(h);
+      const i = Number(idx);
+      if (i < 0 || i >= arr.items.length) throw new Error(`array index out of bounds: ${i}`);
+      arr.items[i] = val;
+    },
+    __faber_rt_v1_array_set_f64(h, idx, val) {
       const arr = handles.get(h);
       const i = Number(idx);
       if (i < 0 || i >= arr.items.length) throw new Error(`array index out of bounds: ${i}`);
@@ -265,7 +287,17 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
       if (arr.items.length === 0) throw new Error("array_first on empty list");
       return arr.items[0];
     },
+    __faber_rt_v1_array_first_f64(h) {
+      const arr = handles.get(h);
+      if (arr.items.length === 0) throw new Error("array_first on empty list");
+      return arr.items[0];
+    },
     __faber_rt_v1_array_last(h) {
+      const arr = handles.get(h);
+      if (arr.items.length === 0) throw new Error("array_last on empty list");
+      return arr.items[arr.items.length - 1];
+    },
+    __faber_rt_v1_array_last_f64(h) {
       const arr = handles.get(h);
       if (arr.items.length === 0) throw new Error("array_last on empty list");
       return arr.items[arr.items.length - 1];

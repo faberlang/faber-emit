@@ -67,6 +67,7 @@ class WasmModule {
     mut int imp_text_from_bool
     mut int imp_text_concat
     mut int imp_text_eq
+    mut int imp_text_cmp
     mut int imp_text_length
     mut int imp_text_uppercase
     mut int imp_text_lowercase
@@ -77,16 +78,21 @@ class WasmModule {
     mut int imp_text_replace
     mut int imp_array_new
     mut int imp_array_push
+    mut int imp_array_push_f64
     mut int imp_array_length
     mut int imp_array_is_empty
     mut int imp_array_get
+    mut int imp_array_get_f64
     mut int imp_array_set
+    mut int imp_array_set_f64
     mut int imp_array_contains
     mut int imp_array_reverse
     mut int imp_array_sort
     mut int imp_array_sum_i64
     mut int imp_array_first
+    mut int imp_array_first_f64
     mut int imp_array_last
+    mut int imp_array_last_f64
     mut int imp_field_get_i64
     mut int imp_field_get_f64
     mut int imp_field_get_i32
@@ -128,6 +134,7 @@ class WasmModule {
         self.imp_text_from_bool ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_from_bool", [i32], [i32])
         self.imp_text_concat ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_concat", [i32, i32], [i32])
         self.imp_text_eq ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_eq", [i32, i32], [i32])
+        self.imp_text_cmp ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_cmp", [i32, i32], [i32])
         self.imp_text_length ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_length", [i32], [i64])
         self.imp_text_uppercase ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_uppercase", [i32], [i32])
         self.imp_text_lowercase ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_lowercase", [i32], [i32])
@@ -138,16 +145,21 @@ class WasmModule {
         self.imp_text_replace ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_replace", [i32, i32, i32], [i32])
         self.imp_array_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_new", [i32], [i32])
         self.imp_array_push ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_push", [i32, i64], [i32])
+        self.imp_array_push_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_push_f64", [i32, f64], [i32])
         self.imp_array_length ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_length", [i32], [i64])
         self.imp_array_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_is_empty", [i32], [i32])
         self.imp_array_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_get", [i32, i64], [i64])
+        self.imp_array_get_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_get_f64", [i32, i64], [f64])
         self.imp_array_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_set", [i32, i64, i64], [])
+        self.imp_array_set_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_set_f64", [i32, i64, f64], [])
         self.imp_array_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_contains", [i32, i64], [i32])
         self.imp_array_reverse ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_reverse", [i32], [i32])
         self.imp_array_sort ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sort", [i32], [i32])
         self.imp_array_sum_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sum_i64", [i32], [i64])
         self.imp_array_first ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_first", [i32], [i64])
+        self.imp_array_first_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_first_f64", [i32], [f64])
         self.imp_array_last ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_last", [i32], [i64])
+        self.imp_array_last_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_last_f64", [i32], [f64])
     }
 
     fn register_aggregate_imports() → void {
@@ -355,6 +367,7 @@ fn new_module() → WasmModule {
         imp_text_from_bool ← -1,
         imp_text_concat ← -1,
         imp_text_eq ← -1,
+        imp_text_cmp ← -1,
         imp_text_length ← -1,
         imp_text_uppercase ← -1,
         imp_text_lowercase ← -1,
@@ -365,16 +378,21 @@ fn new_module() → WasmModule {
         imp_text_replace ← -1,
         imp_array_new ← -1,
         imp_array_push ← -1,
+        imp_array_push_f64 ← -1,
         imp_array_length ← -1,
         imp_array_is_empty ← -1,
         imp_array_get ← -1,
+        imp_array_get_f64 ← -1,
         imp_array_set ← -1,
+        imp_array_set_f64 ← -1,
         imp_array_contains ← -1,
         imp_array_reverse ← -1,
         imp_array_sort ← -1,
         imp_array_sum_i64 ← -1,
         imp_array_first ← -1,
+        imp_array_first_f64 ← -1,
         imp_array_last ← -1,
+        imp_array_last_f64 ← -1,
         imp_field_get_i64 ← -1,
         imp_field_get_f64 ← -1,
         imp_field_get_i32 ← -1,
