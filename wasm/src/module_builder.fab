@@ -61,6 +61,11 @@ class WasmModule {
     mut int imp_print_i64
     mut int imp_print_f64
     mut int imp_print_bool
+    mut int imp_set_display_tokens
+    mut int imp_diagnostic_nota_i1
+    mut int imp_diagnostic_nota_i64
+    mut int imp_diagnostic_nota_f64
+    mut int imp_diagnostic_nota_ptr
     mut int imp_text_from_mem
     mut int imp_text_from_i64
     mut int imp_text_from_f64
@@ -92,13 +97,19 @@ class WasmModule {
     mut int imp_format_i64_i64
     mut int imp_format_f64
     mut int imp_format_text
+    mut int imp_format_1_ptr_to_ptr
     mut int imp_format_text_text
     mut int imp_format_text_text_text
     mut int imp_set_is_subset
     mut int imp_set_is_superset
     mut int imp_map_new
     mut int imp_map_set
+    mut int imp_map_put
     mut int imp_map_get
+    mut int imp_inf_int
+    mut int imp_inf_neg
+    mut int imp_inf_compare
+    mut int imp_inf_text
     mut int imp_map_contains
     mut int imp_map_length
     mut int imp_map_is_empty
@@ -162,6 +173,11 @@ class WasmModule {
         self.imp_print_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_i64", [i64], [])
         self.imp_print_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_f64", [f64], [])
         self.imp_print_bool ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_bool", [i32], [])
+        self.imp_set_display_tokens ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_display_tokens", [i32, i32, i32, i32], [])
+        self.imp_diagnostic_nota_i1 ← self.add_import("faber_rt_v1", "__faber_rt_v1_diagnostic_nota_i1", [i32], [])
+        self.imp_diagnostic_nota_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_diagnostic_nota_i64", [i64], [])
+        self.imp_diagnostic_nota_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_diagnostic_nota_f64", [f64], [])
+        self.imp_diagnostic_nota_ptr ← self.add_import("faber_rt_v1", "__faber_rt_v1_diagnostic_nota_ptr", [i32], [])
         self.imp_text_from_mem ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_from_mem", [i32, i32], [i32])
         self.imp_text_from_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_from_i64", [i64], [i32])
         self.imp_text_from_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_from_f64", [f64], [i32])
@@ -193,13 +209,19 @@ class WasmModule {
         self.imp_format_i64_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_i64_i64", [i32, i64, i64], [i32])
         self.imp_format_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_f64", [i32, f64], [i32])
         self.imp_format_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_text", [i32, i32], [i32])
+        self.imp_format_1_ptr_to_ptr ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_1_ptr_to_ptr", [i32, i32], [i32])
         self.imp_format_text_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_text_text", [i32, i32, i32], [i32])
         self.imp_format_text_text_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_text_text_text", [i32, i32, i32, i32], [i32])
         self.imp_set_is_subset ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_is_subset", [i32, i32], [i32])
         self.imp_set_is_superset ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_is_superset", [i32, i32], [i32])
         self.imp_map_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_new", [i32, i32], [i32])
         self.imp_map_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_set", [i32, i64, i64], [i32])
+        self.imp_map_put ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_put", [i32, i64, i64], [i32])
         self.imp_map_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_get", [i32, i64], [i64])
+        self.imp_inf_int ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_int", [i64], [i32])
+        self.imp_inf_neg ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_neg", [i32], [i32])
+        self.imp_inf_compare ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_compare", [i32, i32], [i32])
+        self.imp_inf_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_text", [i32], [i32])
         self.imp_map_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_contains", [i32, i64], [i32])
         self.imp_map_length ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_length", [i32], [i64])
         self.imp_map_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_is_empty", [i32], [i32])
@@ -429,6 +451,11 @@ fn new_module() → WasmModule {
         imp_print_i64 ← -1,
         imp_print_f64 ← -1,
         imp_print_bool ← -1,
+        imp_set_display_tokens ← -1,
+        imp_diagnostic_nota_i1 ← -1,
+        imp_diagnostic_nota_i64 ← -1,
+        imp_diagnostic_nota_f64 ← -1,
+        imp_diagnostic_nota_ptr ← -1,
         imp_text_from_mem ← -1,
         imp_text_from_i64 ← -1,
         imp_text_from_f64 ← -1,
@@ -460,13 +487,19 @@ fn new_module() → WasmModule {
         imp_format_i64_i64 ← -1,
         imp_format_f64 ← -1,
         imp_format_text ← -1,
+        imp_format_1_ptr_to_ptr ← -1,
         imp_format_text_text ← -1,
         imp_format_text_text_text ← -1,
         imp_set_is_subset ← -1,
         imp_set_is_superset ← -1,
         imp_map_new ← -1,
         imp_map_set ← -1,
+        imp_map_put ← -1,
         imp_map_get ← -1,
+        imp_inf_int ← -1,
+        imp_inf_neg ← -1,
+        imp_inf_compare ← -1,
+        imp_inf_text ← -1,
         imp_map_contains ← -1,
         imp_map_length ← -1,
         imp_map_is_empty ← -1,
