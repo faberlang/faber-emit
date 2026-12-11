@@ -15,8 +15,11 @@ Each workspace member lives at top-level `<target>/` with its own `faber.toml`:
 | `evm/` | `faber-emit-evm` | `+++ sexp hir` + `+++ sexp mir` | Implemented |
 | `cobol/` | `faber-emit-cobol` | `+++ sexp hir` | Implemented |
 | `pascal/` | `faber-emit-pascal` | `+++ sexp hir` | Implemented |
+| `fortran/` | `faber-emit-fortran` | `+++ sexp hir` | Implemented |
+| `haskell/` | `faber-emit-haskell` | `+++ sexp hir` | Implemented |
+| `wgsl/` | `faber-emit-wgsl` | `+++ sexp hir` + `+++ sexp mir` | Implemented |
 
-Planned Wave-1 members:
+Wave-1 members (all implemented):
 - **HIR (`+++ sexp hir`):** `odin/`, `cobol/`, `pascal/`, `haskell/`, `fortran/`
 - **MIR (`+++ sexp mir`):** `basic/`, `evm/`, `wgsl/`
 

@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
++++ faber
+fn clamp_i32(i32 x, i32 lo, i32 hi) → i32 {
+    if x ≺ lo then return lo
+
+    if x ≻ hi then return hi
+
+    return x
+}
+
+fn sum_to(i32 n) → i32 {
+    mut i32 acc ← 0 ↦ i32
+    mut i32 i ← 1 ↦ i32
+
+    while i ≼ n {
+        acc ← acc + i
+        i ← i + (1 ↦ i32)
+    }
+
+    return acc
+}
+
+main {
+    let i32 c ← clamp_i32(10 ↦ i32, 0 ↦ i32, 5 ↦ i32)
+    let i32 s ← sum_to(c)
+}
