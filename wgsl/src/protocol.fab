@@ -16,9 +16,6 @@ const string OUTPUT_EXT = "wgsl"
 const int HIR_SCHEMA = 158
 
 @ public
-const int MIR_SCHEMA = 2
-
-@ public
 const string ISSUE_UNSUPPORTED = "wgsl_target_unsupported"
 
 @ public
@@ -32,15 +29,14 @@ fn capabilities_json() → string {
     return «{
   "protocol_version": 1,
   "target": "wgsl",
-  "description": "Pure-Faber WebGPU Shading Language (.wgsl) emitter plugin consuming +++ sexp hir and +++ sexp mir",
+  "description": "Pure-Faber WebGPU Shading Language (.wgsl) emitter plugin consuming +++ sexp hir",
   "output_extension": "wgsl",
   "supports_package": false,
   "supports_build": false,
   "supports_run": false,
-  "input_tiers": ["hir", "mir"],
+  "input_tiers": ["hir"],
   "schema_versions": {
-    "hir": 158,
-    "mir": 2
+    "hir": 158
   }
 }»
 }

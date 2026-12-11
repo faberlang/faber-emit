@@ -337,13 +337,14 @@ fn emit_binary_expr(mut Emitter em, list<int> kks, int ty_id) → string {
     }
 
     let bool lhs_bool ← is_bool_type(em.tree, em.type_nodes, expr_ty_id(em.tree, kks[2]))
+    let bool float_op ← is_float_type(em.tree, em.type_nodes, expr_ty_id(em.tree, kks[2]))
 
     switch op {
         case "add" { return "(§ + §)"(lhs, rhs) }
         case "sub" { return "(§ - §)"(lhs, rhs) }
         case "mul" { return "(§ * §)"(lhs, rhs) }
-        case "div", "floor-div" { return "(§ / §)"(lhs, rhs) }
-        case "rem", "mod" { return "mod(§, §)"(lhs, rhs) }
+        case "div", "floor-div" { return when float_op then "(§ / §)"(lhs, rhs) else "faber_floor_div(§, §)"(lhs, rhs) }
+        case "rem", "mod" { return "modulo(§, §)"(lhs, rhs) }
         case "eq" { return when lhs_bool then "(§ .eqv. §)"(lhs, rhs) else "(§ == §)"(lhs, rhs) }
         case "ne", "neq", "not-eq" { return when lhs_bool then "(§ .neqv. §)"(lhs, rhs) else "(§ /= §)"(lhs, rhs) }
         case "lt" { return "(§ < §)"(lhs, rhs) }
@@ -662,6 +663,12 @@ fn emit_sink_stmt(mut Emitter em, list<int> ekks, string indent) → list<string
     return lines
 }
 
+fn emit_range_step_expr(mut Emitter em, list<int> rks) → string {
+    if ¬hir.is_nil(em.tree, rks[3]) then return emit_expr(mut em, rks[3])
+
+    return "1_int64"
+}
+
 fn emit_for_expr_stmt(mut Emitter em, list<int> ekks, string indent, bool in_fn, string fn_ret_var) → list<string> {
     mut list<string> lines ← []
 
@@ -690,17 +697,18 @@ fn emit_for_expr_stmt(mut Emitter em, list<int> ekks, string indent, bool in_fn,
 
     let string start_v ← emit_expr(mut em, rks[1])
     let string end_v ← emit_expr(mut em, rks[2])
+    let string step_v ← emit_range_step_expr(mut em, rks)
+    let bool asc_only ← hir.parse_bool_atom(em.tree, rks[4])
     let bool inclusive ← hir.atom_text(em.tree, rks[5]) ≡ "inclusive"
 
     if em.has_err() then return lines
 
-    let string s_tmp ← em.fresh_tmp("start")
-    let string e_tmp ← em.fresh_tmp("end")
-    em.decl_local(s_tmp, "integer(int64)")
-    em.decl_local(e_tmp, "integer(int64)")
-    lines.append("§§ = §"(indent, s_tmp, start_v))
-    lines.append(when inclusive then "§§ = §"(indent, e_tmp, end_v) else "§§ = (§) - 1_int64"(indent, e_tmp, end_v))
-    lines.append("§do § = §, §"(indent, bname, s_tmp, e_tmp))
+    let list<string> hdr ← emit_fortran_range_header(mut em, bname, start_v, end_v, step_v, asc_only, inclusive, indent)
+
+    for from hdr let hln {
+        lines.append(hln)
+    }
+
     let list<string> body_lines ← emit_block_stmts(mut em, ekks[11], indent + "    ", in_fn, fn_ret_var)
 
     if em.has_err() then return lines
@@ -812,6 +820,36 @@ fn emit_if_stmt(mut Emitter em, list<int> kks, string indent, bool in_fn, string
     return lines
 }
 
+fn emit_fortran_range_header(mut Emitter em, string bname, string start_v, string end_v, string step_v, bool asc_only, bool inclusive, string indent) → list<string> {
+    mut list<string> lines ← []
+    let string s_tmp ← em.fresh_tmp("start")
+    let string e_tmp ← em.fresh_tmp("end")
+    let string st_tmp ← em.fresh_tmp("step")
+    em.decl_local(s_tmp, "integer(int64)")
+    em.decl_local(e_tmp, "integer(int64)")
+    em.decl_local(st_tmp, "integer(int64)")
+    lines.append("§§ = §"(indent, s_tmp, start_v))
+    lines.append("§§ = §"(indent, st_tmp, step_v))
+
+    if asc_only {
+        lines.append(when inclusive then "§§ = §"(indent, e_tmp, end_v) else "§§ = (§) - 1_int64"(indent, e_tmp, end_v))
+    }
+    else {
+        let string raw_e ← em.fresh_tmp("raw_end")
+        em.decl_local(raw_e, "integer(int64)")
+        lines.append("§§ = §"(indent, raw_e, end_v))
+        lines.append("§if (§ <= §) then"(indent, s_tmp, raw_e))
+        lines.append(when inclusive then "§    § = §"(indent, e_tmp, raw_e) else "§    § = § - 1_int64"(indent, e_tmp, raw_e))
+        lines.append("§else"(indent))
+        lines.append(when inclusive then "§    § = §"(indent, e_tmp, raw_e) else "§    § = § + 1_int64"(indent, e_tmp, raw_e))
+        lines.append("§    § = -§"(indent, st_tmp, st_tmp))
+        lines.append("§end if"(indent))
+    }
+
+    lines.append("§do § = §, §, §"(indent, bname, s_tmp, e_tmp, st_tmp))
+    return lines
+}
+
 fn emit_for_range_stmt(mut Emitter em, list<int> kks, string indent, bool in_fn, string fn_ret_var) → list<string> {
     mut list<string> lines ← []
     let int did ← hir.decode_def_id(em.tree, kks[1])
@@ -824,20 +862,12 @@ fn emit_for_range_stmt(mut Emitter em, list<int> kks, string indent, bool in_fn,
 
     if em.has_err() then return lines
 
-    let string s_tmp ← em.fresh_tmp("start")
-    let string e_tmp ← em.fresh_tmp("end")
-    em.decl_local(s_tmp, "integer(int64)")
-    em.decl_local(e_tmp, "integer(int64)")
-    lines.append("§§ = §"(indent, s_tmp, start_v))
+    let list<string> hdr ← emit_fortran_range_header(mut em, bname, start_v, end_v, "1_int64", false, inclusive, indent)
 
-    if inclusive {
-        lines.append("§§ = §"(indent, e_tmp, end_v))
-    }
-    else {
-        lines.append("§§ = (§) - 1_int64"(indent, e_tmp, end_v))
+    for from hdr let hln {
+        lines.append(hln)
     }
 
-    lines.append("§do § = §, §"(indent, bname, s_tmp, e_tmp))
     let int body_idx ← when kks.length() ≽ 7 then 6 else 5
     let list<string> body_lines ← emit_block_stmts(mut em, kks[body_idx], indent + "    ", in_fn, fn_ret_var)
 
@@ -1104,12 +1134,19 @@ fn assemble_program(list<string> type_defs, list<string> const_defs, list<string
         out.append(ml)
     }
 
-    if emitted_fns.length() ≻ 0 {
-        out.append("contains")
+    out.append("contains")
+    out.append("    pure function faber_floor_div(a, b) result(q)")
+    out.append("        integer(int64), intent(in) :: a, b")
+    out.append("        integer(int64) :: q, r")
+    out.append("        q = a / b")
+    out.append("        r = mod(a, b)")
+    out.append("        if (r /= 0_int64 .and. ((r < 0_int64) .neqv. (b < 0_int64))) then")
+    out.append("            q = q - 1_int64")
+    out.append("        end if")
+    out.append("    end function faber_floor_div")
 
-        for from emitted_fns let ef {
-            out.append(ef)
-        }
+    for from emitted_fns let ef {
+        out.append(ef)
     }
 
     out.append("end program main")

@@ -275,6 +275,29 @@ fn emit_unary_expr(mut Emitter em, list<int> kks) → string {
     }
 }
 
+fn expr_ty_id(sexp.Tree tree, int expr_node) → int {
+    let list<int> eks ← hir.kids_or_empty(tree, expr_node)
+
+    if eks.length() ≽ 4 then return hir.parse_int_atom(tree, eks[3])
+
+    return -1
+}
+
+fn emit_div_mod_expr(mut Emitter em, string op, string lhs, string rhs, int lhs_node) → string {
+    let int lhs_ty ← expr_ty_id(em.tree, lhs_node)
+    let string wty ← wgsl_type(mut em, lhs_ty)
+
+    if em.has_err() then return ""
+
+    if wty ≡ "i32" {
+        if op ≡ "div" or op ≡ "floor-div" then return "faber_floor_div_i32(§, §)"(lhs, rhs)
+        return "faber_floor_mod_i32(§, §)"(lhs, rhs)
+    }
+
+    if op ≡ "div" or op ≡ "floor-div" then return "(§ / §)"(lhs, rhs)
+    return "(§ % §)"(lhs, rhs)
+}
+
 fn emit_binary_expr(mut Emitter em, list<int> kks) → string {
     let string op ← hir.atom_text(em.tree, kks[1])
     let string lhs ← emit_expr(mut em, kks[2])
@@ -286,8 +309,7 @@ fn emit_binary_expr(mut Emitter em, list<int> kks) → string {
         case "add" { return "(§ + §)"(lhs, rhs) }
         case "sub" { return "(§ - §)"(lhs, rhs) }
         case "mul" { return "(§ * §)"(lhs, rhs) }
-        case "div", "floor-div" { return "(§ / §)"(lhs, rhs) }
-        case "rem", "mod" { return "(§ % §)"(lhs, rhs) }
+        case "div", "floor-div", "rem", "mod" { return emit_div_mod_expr(mut em, op, lhs, rhs, kks[2]) }
         case "eq" { return "(§ == §)"(lhs, rhs) }
         case "ne", "neq", "not-eq" { return "(§ != §)"(lhs, rhs) }
         case "lt" { return "(§ < §)"(lhs, rhs) }
@@ -514,12 +536,18 @@ fn emit_while_stmt(mut Emitter em, list<int> ekks, string indent) → list<strin
     return lines
 }
 
+fn emit_wgsl_range_step(mut Emitter em, list<int> rks, string wty) → string {
+    if ¬hir.is_nil(em.tree, rks[3]) then return emit_expr(mut em, rks[3])
+
+    return when wty ≡ "u32" then "1u" else "1i"
+}
+
 fn emit_for_stmt(mut Emitter em, list<int> ekks, string indent) → list<string> {
-    mut list<string> lines ← []
+    let list<string> empty_lines ← []
 
     if ekks.length() ≺ 12 or hir.atom_text(em.tree, ekks[1]) ≢ "range" {
         em.fail(protocol.ISSUE_NOT_YET, "for loop", "unsupported on target wgsl: non-range for loop")
-        return lines
+        return empty_lines
     }
 
     let int did ← hir.decode_def_id(em.tree, ekks[4])
@@ -527,32 +555,77 @@ fn emit_for_stmt(mut Emitter em, list<int> ekks, string indent) → list<string>
     let int bty ← hir.parse_int_atom(em.tree, ekks[6])
     let string wty ← wgsl_type(mut em, bty)
 
-    if em.has_err() then return lines
+    if em.has_err() then return empty_lines
 
     em.bind_name(did, bname)
     let list<int> r_expr ← hir.kids_or_empty(em.tree, ekks[7])
 
     if r_expr.length() ≺ 5 or hir.head_sym(em.tree, r_expr[4]) ≢ "range" {
         em.fail(protocol.ISSUE_NOT_YET, "for range", "unsupported on target wgsl: non-literal range expression")
-        return lines
+        return empty_lines
     }
 
     let list<int> rks ← hir.kids_or_empty(em.tree, r_expr[4])
+
+    if rks.length() ≺ 6 {
+        em.fail(protocol.ISSUE_NOT_YET, "for range", "unsupported on target wgsl: malformed range expression")
+        return empty_lines
+    }
+
     let string sv ← emit_expr(mut em, rks[1])
     let string ev ← emit_expr(mut em, rks[2])
+    let string step_v ← emit_wgsl_range_step(mut em, rks, wty)
+    let bool asc_only ← hir.parse_bool_atom(em.tree, rks[4])
     let bool inclusive ← hir.atom_text(em.tree, rks[5]) ≡ "inclusive"
 
-    if em.has_err() then return lines
+    if em.has_err() then return empty_lines
 
-    let string cmp ← when inclusive then "<=" else "<"
-    let string step ← when wty ≡ "u32" then "1u" else "1i"
-    lines.append("§for (var §: § = §; § § §; § = § + §) {"(indent, bname, wty, sv, bname, cmp, ev, bname, bname, step))
     let list<string> body_l ← emit_block_stmts(mut em, ekks[11], indent + "    ")
 
-    if em.has_err() then return lines
+    if em.has_err() then return empty_lines
+
+    let string tag ← em.fresh_tmp("r")
+    return emit_wgsl_range_loop(tag, bname, wty, sv, ev, step_v, asc_only, inclusive, body_l, indent)
+}
+
+fn emit_wgsl_range_loop(string tag, string bname, string wty, string sv, string ev, string step_v, bool asc_only, bool inclusive, list<string> body_l, string indent) → list<string> {
+    mut list<string> lines ← []
+    let string s_tmp ← "§_start"(tag)
+    let string e_tmp ← "§_end"(tag)
+    let string st_tmp ← "§_step"(tag)
+    lines.append("§let §: § = §;"(indent, s_tmp, wty, sv))
+    lines.append("§let §: § = §;"(indent, e_tmp, wty, ev))
+    lines.append("§let §: § = §;"(indent, st_tmp, wty, step_v))
+
+    if asc_only {
+        let string cmp ← when inclusive then "<=" else "<"
+        lines.append("§for (var §: § = §; § § §; § = § + §) {"(indent, bname, wty, s_tmp, bname, cmp, e_tmp, bname, bname, st_tmp))
+
+        for from body_l let ln {
+            lines.append(ln)
+        }
+
+        lines.append("§}"(indent))
+        return lines
+    }
+
+    let string asc_tmp ← "§_asc"(tag)
+    let string asc_cmp ← when inclusive then "<=" else "<"
+    let string desc_cmp ← when inclusive then ">=" else ">"
+    lines.append("§let §: bool = § <= §;"(indent, asc_tmp, s_tmp, e_tmp))
+    lines.append("§var §: § = §;"(indent, bname, wty, s_tmp))
+    lines.append("§loop {"(indent))
+    lines.append("§    if (§) { if (!(§ § §)) { break; } } else { if (!(§ § §)) { break; } }"(indent, asc_tmp, bname, asc_cmp, e_tmp, bname, desc_cmp, e_tmp))
 
     for from body_l let ln {
         lines.append(ln)
+    }
+
+    if wty ≡ "u32" {
+        lines.append("§    if (§) { § = § + §; } else { if (§ < §) { break; } § = § - §; }"(indent, asc_tmp, bname, bname, st_tmp, bname, st_tmp, bname, bname, st_tmp))
+    }
+    else {
+        lines.append("§    if (§) { § = § + §; } else { § = § - §; }"(indent, asc_tmp, bname, bname, st_tmp, bname, bname, st_tmp))
     }
 
     lines.append("§}"(indent))
@@ -802,7 +875,25 @@ fn emit_function_def(mut Emitter em, int fnode, int fdid) → string {
 }
 
 fn assemble_module(list<string> type_defs, list<string> const_defs, list<string> emitted_fns, list<string> main_body, bool has_entry) → string {
-    mut list<string> out ← []
+    mut list<string> out ← [
+        "fn faber_floor_div_i32(a: i32, b: i32) -> i32 {",
+        "    var q: i32 = a / b;",
+        "    let r: i32 = a % b;",
+        "    if (r != 0i && ((r < 0i) != (b < 0i))) {",
+        "        q = q - 1i;",
+        "    }",
+        "    return q;",
+        "}",
+        "",
+        "fn faber_floor_mod_i32(a: i32, b: i32) -> i32 {",
+        "    var r: i32 = a % b;",
+        "    if (r != 0i && ((r < 0i) != (b < 0i))) {",
+        "        r = r + b;",
+        "    }",
+        "    return r;",
+        "}",
+        ""
+    ]
 
     for from type_defs let td {
         out.append(td)

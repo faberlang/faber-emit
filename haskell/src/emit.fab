@@ -401,8 +401,8 @@ fn emit_binary_expr(mut Emitter em, list<int> kks, int ty_id, mut list<string> p
         case "add" { return "(§ + §)"(lhs, rhs) }
         case "sub" { return "(§ - §)"(lhs, rhs) }
         case "mul" { return "(§ * §)"(lhs, rhs) }
-        case "div", "floor-div" { return when float_op then "(§ / §)"(lhs, rhs) else "(quot (§) (§))"(lhs, rhs) }
-        case "rem", "mod" { return "(rem (§) (§))"(lhs, rhs) }
+        case "div", "floor-div" { return when float_op then "(§ / §)"(lhs, rhs) else "(div (§) (§))"(lhs, rhs) }
+        case "rem", "mod" { return "(mod (§) (§))"(lhs, rhs) }
         case "eq" { return "(§ == §)"(lhs, rhs) }
         case "ne", "neq", "not-eq" { return "(§ /= §)"(lhs, rhs) }
         case "lt" { return "(§ < §)"(lhs, rhs) }
@@ -671,6 +671,15 @@ fn emit_sink_io(mut Emitter em, list<int> ekks, string indent) → list<string> 
     return emit_print_arg_io(mut em, payload, indent)
 }
 
+fn emit_hs_range_expr(mut Emitter em, list<int> rks, mut list<string> lines, string indent) → string {
+    let string sv ← emit_expr_io(mut em, rks[1], mut lines, indent)
+    let string ev ← emit_expr_io(mut em, rks[2], mut lines, indent)
+    let string stv ← when ¬hir.is_nil(em.tree, rks[3]) then emit_expr_io(mut em, rks[3], mut lines, indent) else "1"
+    let string asc_s ← when hir.parse_bool_atom(em.tree, rks[4]) then "True" else "False"
+    let string incl_s ← when (hir.atom_text(em.tree, rks[5]) ≡ "inclusive") then "True" else "False"
+    return "(faberRange (§ :: Int64) (§) (§) § §)"(sv, ev, stv, asc_s, incl_s)
+}
+
 fn emit_for_io(mut Emitter em, list<int> ekks, string indent) → list<string> {
     mut list<string> lines ← []
 
@@ -690,13 +699,16 @@ fn emit_for_io(mut Emitter em, list<int> ekks, string indent) → list<string> {
     }
 
     let list<int> rks ← hir.kids_or_empty(em.tree, r_expr[4])
-    let string sv ← emit_expr_io(mut em, rks[1], mut lines, indent)
-    let string ev ← emit_expr_io(mut em, rks[2], mut lines, indent)
-    let bool inclusive ← hir.atom_text(em.tree, rks[5]) ≡ "inclusive"
+
+    if rks.length() ≺ 6 {
+        em.fail(protocol.ISSUE_NOT_YET, "for range", "unsupported on target haskell: malformed range expression")
+        return lines
+    }
+
+    let string range_expr ← emit_hs_range_expr(mut em, rks, mut lines, indent)
 
     if em.has_err() then return lines
 
-    let string end_expr ← when inclusive then ev else "((§) - 1)"(ev)
     lines.append("§mapM_ (\\§ -> do"(indent, bname))
     let list<string> body ← emit_io_block(mut em, ekks[11], indent + "    ")
 
@@ -706,7 +718,7 @@ fn emit_for_io(mut Emitter em, list<int> ekks, string indent) → list<string> {
         lines.append(ln)
     }
 
-    lines.append("§    ) [(§ :: Int64) .. (§)]"(indent, sv, end_expr))
+    lines.append("§    ) §"(indent, range_expr))
     return lines
 }
 
@@ -1005,6 +1017,12 @@ fn assemble_module(list<string> type_defs, list<string> const_defs, list<string>
         "import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)",
         "import Data.IORef (newIORef, readIORef, writeIORef)",
         "import Data.Int (Int8, Int16, Int32, Int64)",
+        "",
+        "faberRange :: Int64 -> Int64 -> Int64 -> Bool -> Bool -> [Int64]",
+        "faberRange s e st ascOnly incl",
+        "    | ascOnly = let lim = if incl then e else e - 1 in if s <= lim then [s, s + st .. lim] else []",
+        "    | s <= e = let lim = if incl then e else e - 1 in if s <= lim then [s, s + st .. lim] else []",
+        "    | otherwise = let lim = if incl then e else e + 1 in if s >= lim then [s, s - st .. lim] else []",
         ""
     ]
 

@@ -37,10 +37,20 @@ def main() -> int:
     assert meta["protocol_version"] == 1
     assert meta["target"] == "wgsl"
     assert meta["output_extension"] == "wgsl"
-    assert meta["input_tiers"] == ["hir", "mir"]
-    assert meta["schema_versions"]["hir"] == 158
-    assert meta["schema_versions"]["mir"] == 2
+    assert meta["input_tiers"] == ["hir"]
+    assert meta["schema_versions"] == {"hir": 158}
     print("PASS capabilities handshake")
+
+    # 1b. Host-to-plugin dispatch via `faber emit --target wgsl`
+    sample = sorted((ROOT / "tests" / "fixtures" / "run").glob("*.fab"))[0]
+    plugin_path = shutil.which(PLUGIN) if not os.path.isabs(PLUGIN) else PLUGIN
+    if plugin_path:
+        env = dict(os.environ)
+        env["PATH"] = f"{Path(plugin_path).parent}:{env.get('PATH', '')}"
+        host = subprocess.run([FABER, "emit", "--target", "wgsl", str(sample)], text=True, capture_output=True, env=env)
+        assert host.returncode == 0, f"faber emit --target wgsl failed: {host.stderr}"
+        assert "@compute @workgroup_size(1)" in host.stdout
+        print(f"PASS host dispatch: faber emit --target wgsl {sample.name}")
 
     # 2. Valid WGSL shader fixtures
     for fab in sorted((ROOT / "tests" / "fixtures" / "run").glob("*.fab")):
