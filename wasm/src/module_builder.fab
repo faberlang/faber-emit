@@ -79,6 +79,23 @@ class WasmModule {
     mut int imp_text_slice
     mut int imp_text_split
     mut int imp_text_is_empty
+    mut int imp_text_parse_integer
+    mut int imp_assert
+    mut int imp_assert_message
+    mut int imp_trap
+    mut int imp_option_none
+    mut int imp_option_some
+    mut int imp_option_is_present
+    mut int imp_option_get
+    mut int imp_option_get_or
+    mut int imp_format_i64
+    mut int imp_format_i64_i64
+    mut int imp_format_f64
+    mut int imp_format_text
+    mut int imp_format_text_text
+    mut int imp_format_text_text_text
+    mut int imp_set_is_subset
+    mut int imp_set_is_superset
     mut int imp_map_new
     mut int imp_map_set
     mut int imp_map_get
@@ -163,6 +180,23 @@ class WasmModule {
         self.imp_text_slice ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_slice", [i32, i64, i64], [i32])
         self.imp_text_split ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_split", [i32, i32], [i32])
         self.imp_text_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_is_empty", [i32], [i32])
+        self.imp_text_parse_integer ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_parse_integer", [i32], [i64])
+        self.imp_assert ← self.add_import("faber_rt_v1", "__faber_rt_v1_assert", [i32], [])
+        self.imp_assert_message ← self.add_import("faber_rt_v1", "__faber_rt_v1_assert_message", [i32, i32], [])
+        self.imp_trap ← self.add_import("faber_rt_v1", "__faber_rt_v1_trap", [i32, i32], [])
+        self.imp_option_none ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_none", [i32], [i32])
+        self.imp_option_some ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_some", [i64, i32], [i32])
+        self.imp_option_is_present ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_is_present", [i32], [i32])
+        self.imp_option_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_get", [i32], [i64])
+        self.imp_option_get_or ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_get_or", [i32, i64], [i64])
+        self.imp_format_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_i64", [i32, i64], [i32])
+        self.imp_format_i64_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_i64_i64", [i32, i64, i64], [i32])
+        self.imp_format_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_f64", [i32, f64], [i32])
+        self.imp_format_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_text", [i32, i32], [i32])
+        self.imp_format_text_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_text_text", [i32, i32, i32], [i32])
+        self.imp_format_text_text_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_text_text_text", [i32, i32, i32, i32], [i32])
+        self.imp_set_is_subset ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_is_subset", [i32, i32], [i32])
+        self.imp_set_is_superset ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_is_superset", [i32, i32], [i32])
         self.imp_map_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_new", [i32, i32], [i32])
         self.imp_map_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_set", [i32, i64, i64], [i32])
         self.imp_map_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_get", [i32, i64], [i64])
@@ -413,6 +447,23 @@ fn new_module() → WasmModule {
         imp_text_slice ← -1,
         imp_text_split ← -1,
         imp_text_is_empty ← -1,
+        imp_text_parse_integer ← -1,
+        imp_assert ← -1,
+        imp_assert_message ← -1,
+        imp_trap ← -1,
+        imp_option_none ← -1,
+        imp_option_some ← -1,
+        imp_option_is_present ← -1,
+        imp_option_get ← -1,
+        imp_option_get_or ← -1,
+        imp_format_i64 ← -1,
+        imp_format_i64_i64 ← -1,
+        imp_format_f64 ← -1,
+        imp_format_text ← -1,
+        imp_format_text_text ← -1,
+        imp_format_text_text_text ← -1,
+        imp_set_is_subset ← -1,
+        imp_set_is_superset ← -1,
         imp_map_new ← -1,
         imp_map_set ← -1,
         imp_map_get ← -1,
