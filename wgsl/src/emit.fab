@@ -614,6 +614,25 @@ fn emit_wgsl_range_loop(string tag, string bname, string wty, string sv, string 
     let string desc_cmp ← when inclusive then ">=" else ">"
     lines.append("§let §: bool = § <= §;"(indent, asc_tmp, s_tmp, e_tmp))
     lines.append("§var §: § = §;"(indent, bname, wty, s_tmp))
+
+    if wty ≡ "u32" {
+        let string done_tmp ← "§_done"(tag)
+        lines.append("§var §: bool = false;"(indent, done_tmp))
+        lines.append("§loop {"(indent))
+        lines.append("§    if (§) { if (!(§ § §)) { break; } } else { if (!(§ § §)) { break; } }"(indent, asc_tmp, bname, asc_cmp, e_tmp, bname, desc_cmp, e_tmp))
+
+        for from body_l let ln {
+            lines.append(ln)
+        }
+
+        lines.append("§    continuing {"(indent))
+        lines.append("§        if (§) { § = § + §; } else { if (§ < §) { § = true; } else { § = § - §; } }"(indent, asc_tmp, bname, bname, st_tmp, bname, st_tmp, done_tmp, bname, bname, st_tmp))
+        lines.append("§        break if §;"(indent, done_tmp))
+        lines.append("§    }"(indent))
+        lines.append("§}"(indent))
+        return lines
+    }
+
     lines.append("§loop {"(indent))
     lines.append("§    if (§) { if (!(§ § §)) { break; } } else { if (!(§ § §)) { break; } }"(indent, asc_tmp, bname, asc_cmp, e_tmp, bname, desc_cmp, e_tmp))
 
@@ -621,13 +640,9 @@ fn emit_wgsl_range_loop(string tag, string bname, string wty, string sv, string 
         lines.append(ln)
     }
 
-    if wty ≡ "u32" {
-        lines.append("§    if (§) { § = § + §; } else { if (§ < §) { break; } § = § - §; }"(indent, asc_tmp, bname, bname, st_tmp, bname, st_tmp, bname, bname, st_tmp))
-    }
-    else {
-        lines.append("§    if (§) { § = § + §; } else { § = § - §; }"(indent, asc_tmp, bname, bname, st_tmp, bname, bname, st_tmp))
-    }
-
+    lines.append("§    continuing {"(indent))
+    lines.append("§        if (§) { § = § + §; } else { § = § - §; }"(indent, asc_tmp, bname, bname, st_tmp, bname, bname, st_tmp))
+    lines.append("§    }"(indent))
     lines.append("§}"(indent))
     return lines
 }

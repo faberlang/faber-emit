@@ -325,6 +325,23 @@ fn emit_unary_expr(mut Emitter em, list<int> kks) → string {
     }
 }
 
+fn emit_fortran_floor_div(mut Emitter em, string lhs, string rhs, int lhs_node) → string {
+    let int lhs_ty ← expr_ty_id(em.tree, lhs_node)
+
+    if is_float_type(em.tree, em.type_nodes, lhs_ty) then return "(§ / §)"(lhs, rhs)
+
+    let string ft ← fortran_type(mut em, lhs_ty)
+
+    if em.has_err() then return ""
+
+    switch ft {
+        case "integer(int32)" { return "int(faber_floor_div(int(§, int64), int(§, int64)), int32)"(lhs, rhs) }
+        case "integer(int16)" { return "int(faber_floor_div(int(§, int64), int(§, int64)), int16)"(lhs, rhs) }
+        case "integer(int8)" { return "int(faber_floor_div(int(§, int64), int(§, int64)), int8)"(lhs, rhs) }
+        default { return "faber_floor_div(§, §)"(lhs, rhs) }
+    }
+}
+
 fn emit_binary_expr(mut Emitter em, list<int> kks, int ty_id) → string {
     let string op ← hir.atom_text(em.tree, kks[1])
     let string lhs ← emit_expr(mut em, kks[2])
@@ -337,13 +354,12 @@ fn emit_binary_expr(mut Emitter em, list<int> kks, int ty_id) → string {
     }
 
     let bool lhs_bool ← is_bool_type(em.tree, em.type_nodes, expr_ty_id(em.tree, kks[2]))
-    let bool float_op ← is_float_type(em.tree, em.type_nodes, expr_ty_id(em.tree, kks[2]))
 
     switch op {
         case "add" { return "(§ + §)"(lhs, rhs) }
         case "sub" { return "(§ - §)"(lhs, rhs) }
         case "mul" { return "(§ * §)"(lhs, rhs) }
-        case "div", "floor-div" { return when float_op then "(§ / §)"(lhs, rhs) else "faber_floor_div(§, §)"(lhs, rhs) }
+        case "div", "floor-div" { return emit_fortran_floor_div(mut em, lhs, rhs, kks[2]) }
         case "rem", "mod" { return "modulo(§, §)"(lhs, rhs) }
         case "eq" { return when lhs_bool then "(§ .eqv. §)"(lhs, rhs) else "(§ == §)"(lhs, rhs) }
         case "ne", "neq", "not-eq" { return when lhs_bool then "(§ .neqv. §)"(lhs, rhs) else "(§ /= §)"(lhs, rhs) }

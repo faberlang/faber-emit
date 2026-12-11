@@ -18,6 +18,7 @@ fn sum_ranges(i32 lo, i32 hi) → i32 {
         acc ← acc + i
     }
     for range hi … lo step 2 let j {
+        if j ≡ 4 then continue
         acc ← acc + j
     }
     let i32 limit ← 4
