@@ -8,4 +8,5 @@ members = [
     "fortran",
     "haskell",
     "wgsl",
+    "wasm",
 ]

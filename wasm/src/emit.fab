@@ -1,0 +1,1685 @@
++++ toml
+locale = "en"
+
++++ faber
+# HIR 158 → WebAssembly 1.0 binary emitter targeting `runtime/core.mjs`.
+
+import from "norma:sexp"
+
+import from "./binary"
+
+import from "./hir"
+
+import from "./module_builder" let mb
+
+@ public
+class FnDecl {
+    let int def_id
+    let string name
+    let list<int> param_defs
+    let list<int> param_types
+    let int ret_wasm_type
+    let int ret_ty_id
+    let int body_node
+    let int type_idx
+    let int wasm_fn_idx
+}
+
+@ public
+class FnState {
+    mut list<int> code
+    mut list<int> extra_locals
+    mut list<int> local_defs
+    mut list<int> local_indices
+    mut list<int> local_types
+    mut int param_count
+    mut int ret_wasm_type
+    mut int ctrl_depth
+    mut list<int> break_depths
+    mut list<int> cont_depths
+
+    fn alloc_local(int def_id, int wasm_ty) → int {
+        let int idx ← self.param_count + self.extra_locals.length()
+        self.extra_locals.append(wasm_ty)
+
+        if def_id ≽ 0 {
+            self.local_defs.append(def_id)
+            self.local_indices.append(idx)
+            self.local_types.append(wasm_ty)
+        }
+
+        return idx
+    }
+
+    fn find_local(int def_id) → int {
+        for range 0 ‥ self.local_defs.length() let i {
+            if self.local_defs[i] ≡ def_id then return self.local_indices[i]
+        }
+
+        return -1
+    }
+
+    fn op(int opcode) → void {
+        self.code.append(opcode ∧ 0xFF)
+    }
+
+    fn call(int fn_idx) → void {
+        self.op(binary.OP_CALL)
+        binary.write_u32(mut self.code, fn_idx)
+    }
+
+    fn local_get(int idx) → void {
+        self.op(binary.OP_LOCAL_GET)
+        binary.write_u32(mut self.code, idx)
+    }
+
+    fn local_set(int idx) → void {
+        self.op(binary.OP_LOCAL_SET)
+        binary.write_u32(mut self.code, idx)
+    }
+
+    fn i32_const(int val) → void {
+        self.op(binary.OP_I32_CONST)
+        binary.write_i32(mut self.code, val)
+    }
+
+    fn i64_const(int val) → void {
+        self.op(binary.OP_I64_CONST)
+        binary.write_i64(mut self.code, val)
+    }
+}
+
+@ public
+class WasmEmitter {
+    let sexp.Tree htree
+    let list<int> type_nodes
+    mut mb.WasmModule mod
+    mut list<int> console_defs
+    mut list<int> const_defs
+    mut list<int> const_exprs
+    mut list<FnDecl> fn_decls
+    mut string err_issue
+    mut string err_shape
+    mut string err_msg
+
+    fn has_err() → bool {
+        return self.err_issue.length() ≻ 0
+    }
+
+    fn set_err(string issue, string shape, string msg) → void {
+        if self.err_issue.length() ≡ 0 {
+            self.err_issue ← issue
+            self.err_shape ← shape
+            self.err_msg ← msg
+        }
+    }
+
+    fn type_kind(int ty_id) → string {
+        if ty_id ≺ 0 then return "void"
+
+        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+
+        if nid ≺ 0 then return "int"
+
+        let string head ← hir.head_sym(self.htree, nid)
+        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+
+        if head ≡ "primitive" and ks.length() ≽ 2 then return primitive_kind(hir.atom_text(self.htree, ks[1]))
+
+        if head ≡ "sized-numeric" and ks.length() ≽ 2 {
+            return when hir.atom_text(self.htree, ks[1]) ≡ "float" then "float" else "int"
+        }
+
+        if head ≡ "struct" then return "struct"
+
+        if head ≡ "array" then return "array"
+
+        return "int"
+    }
+
+    fn wasm_val_type(int ty_id) → int {
+        let string k ← self.type_kind(ty_id)
+
+        if k ≡ "int" then return binary.VAL_I64
+
+        if k ≡ "float" then return binary.VAL_F64
+
+        if k ≡ "bool" or k ≡ "string" or k ≡ "struct" or k ≡ "array" then return binary.VAL_I32
+
+        return 0
+    }
+
+    fn struct_def_of_type(int ty_id) → int {
+        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "struct" then return -1
+
+        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+
+        if ks.length() ≺ 2 then return -1
+
+        return hir.decode_def_id(self.htree, ks[1])
+    }
+
+    fn array_elem_kind(int ty_id) → string {
+        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "array" then return "int"
+
+        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+
+        if ks.length() ≺ 2 then return "int"
+
+        return self.type_kind(hir.parse_int_atom(self.htree, ks[1]))
+    }
+
+    fn is_console_def(int def_id) → bool {
+        for from self.console_defs let d {
+            if d ≡ def_id then return true
+        }
+
+        return false
+    }
+
+    fn find_const_expr(int def_id) → int {
+        for range 0 ‥ self.const_defs.length() let i {
+            if self.const_defs[i] ≡ def_id then return self.const_exprs[i]
+        }
+
+        return -1
+    }
+
+    fn find_fn_by_def(int def_id) → int {
+        for range 0 ‥ self.fn_decls.length() let i {
+            if self.fn_decls[i].def_id ≡ def_id then return i
+        }
+
+        return -1
+    }
+
+    fn emit_artifact(int root) → list<int> {
+        let int mod_node ← hir.find_child_by_tag(self.htree, root, "module")
+
+        if mod_node ≺ 0 {
+            self.set_err("wasm_missing_module", "artifact", "missing (module ...) section in HIR")
+            return []
+        }
+
+        let list<int> mod_kids ← hir.kids_or_empty(self.htree, mod_node)
+
+        if mod_kids.length() ≺ 3 {
+            self.set_err("wasm_malformed_module", "module", "malformed (module ...) section")
+            return []
+        }
+
+        self.mod.register_core_imports()
+        let int items_node ← mod_kids[1]
+        let int entry_node ← mod_kids[2]
+        self.collect_items(items_node)
+
+        if self.has_err() then return []
+
+        # Assign final Wasm function indices after all imports are registered.
+        let int base_idx ← self.mod.imports.length()
+
+        for range 0 ‥ self.fn_decls.length() let i {
+            let FnDecl fd ← self.fn_decls[i]
+            let int fidx ← base_idx + i
+            self.fn_decls[i] ← FnDecl {
+                def_id ← fd.def_id,
+                name ← fd.name,
+                param_defs ← fd.param_defs,
+                param_types ← fd.param_types,
+                ret_wasm_type ← fd.ret_wasm_type,
+                ret_ty_id ← fd.ret_ty_id,
+                body_node ← fd.body_node,
+                type_idx ← fd.type_idx,
+                wasm_fn_idx ← fidx
+            }
+        }
+
+        for range 0 ‥ self.fn_decls.length() let i {
+            self.emit_function_decl(self.fn_decls[i])
+
+            if self.has_err() then return []
+        }
+
+        if ¬hir.is_nil(self.htree, entry_node) {
+            self.emit_entry_block(entry_node)
+
+            if self.has_err() then return []
+        }
+
+        return self.mod.assemble_wasm()
+    }
+
+    fn collect_items(int items_node) → void {
+        let list<int> iks ← hir.kids_or_empty(self.htree, items_node)
+        mut bool has_structs ← false
+
+        for range 1 ‥ iks.length() let i {
+            let int item ← iks[i]
+            let list<int> ks ← hir.kids_or_empty(self.htree, item)
+
+            if ks.length() ≺ 5 then continue
+
+            let int def_id ← hir.decode_def_id(self.htree, ks[2])
+            let int annots ← ks[3]
+            let int payload ← ks[4]
+            let string kind ← hir.head_sym(self.htree, payload)
+
+            if self.has_annotation(annots, "kernel") {
+                self.set_err("wasm_unsupported_kernel", "kernel", "GPU @ kernel items are not supported by faber-emit-wasm")
+                return
+            }
+
+            if kind ≡ "import" {
+                self.collect_import(payload)
+            }
+            elif kind ≡ "constant" {
+                self.collect_constant(def_id, payload)
+            }
+            elif kind ≡ "struct" {
+                if ¬has_structs {
+                    self.mod.register_aggregate_imports()
+                    has_structs ← true
+                }
+
+                self.collect_struct(def_id, payload)
+            }
+            elif kind ≡ "function" {
+                self.collect_function(def_id, payload)
+            }
+            else {
+                self.set_err("wasm_unsupported_item", kind, «unsupported top-level item kind: §»(kind))
+                return
+            }
+
+            if self.has_err() then return
+        }
+    }
+
+    fn has_annotation(int annots_node, string target_name) → bool {
+        let list<int> ks ← hir.kids_or_empty(self.htree, annots_node)
+
+        for range 1 ‥ ks.length() let i {
+            let list<int> aks ← hir.kids_or_empty(self.htree, ks[i])
+
+            if aks.length() ≽ 2 and hir.atom_text(self.htree, aks[1]) ≡ target_name then return true
+        }
+
+        return false
+    }
+
+    fn collect_import(int payload) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, payload)
+
+        if ks.length() ≺ 4 then return
+
+        let string path ← hir.atom_text(self.htree, ks[1])
+
+        if path ≡ "norma:console" {
+            let list<int> iks ← hir.kids_or_empty(self.htree, ks[3])
+
+            for range 1 ‥ iks.length() let i {
+                let list<int> entry ← hir.kids_or_empty(self.htree, iks[i])
+
+                if entry.length() ≽ 2 {
+                    self.console_defs.append(hir.decode_def_id(self.htree, entry[1]))
+                }
+            }
+        }
+    }
+
+    fn collect_constant(int def_id, int payload) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, payload)
+
+        if ks.length() ≺ 4 then return
+
+        self.const_defs.append(def_id)
+        self.const_exprs.append(ks[3])
+    }
+
+    fn collect_struct(int def_id, int payload) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, payload)
+
+        if ks.length() ≺ 4 then return
+
+        let string name ← hir.atom_text(self.htree, ks[1])
+        let list<int> fks ← hir.kids_or_empty(self.htree, ks[3])
+        mut list<string> fnames ← []
+        mut list<int> ftypes ← []
+
+        for range 1 ‥ fks.length() let i {
+            let list<int> fk ← hir.kids_or_empty(self.htree, fks[i])
+
+            if fk.length() ≺ 4 then continue
+
+            fnames.append(hir.atom_text(self.htree, fk[2]))
+            ftypes.append(self.wasm_val_type(hir.parse_int_atom(self.htree, fk[3])))
+        }
+
+        self.mod.register_struct(def_id, name, fnames, ftypes)
+    }
+
+    fn collect_function(int def_id, int payload) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, payload)
+
+        if ks.length() ≺ 9 {
+            self.set_err("wasm_malformed_function", "function", "malformed function node in HIR")
+            return
+        }
+
+        let string name ← hir.atom_text(self.htree, ks[1])
+        let string disc ← hir.atom_text(self.htree, ks[8])
+
+        if disc.starts_with("async") {
+            self.set_err("wasm_unsupported_async", "async-function", «async function '§' is not supported by faber-emit-wasm»(name))
+            return
+        }
+
+        let list<int> pks ← hir.kids_or_empty(self.htree, ks[3])
+        mut list<int> pdefs ← []
+        mut list<int> ptypes ← []
+
+        for range 1 ‥ pks.length() let i {
+            let list<int> pk ← hir.kids_or_empty(self.htree, pks[i])
+
+            if pk.length() ≺ 4 then continue
+
+            pdefs.append(hir.decode_def_id(self.htree, pk[1]))
+            ptypes.append(self.wasm_val_type(hir.parse_int_atom(self.htree, pk[3])))
+        }
+
+        let int ret_ty_id ← hir.parse_int_atom(self.htree, ks[5])
+        let int ret_wty ← self.wasm_val_type(ret_ty_id)
+        mut list<int> results ← []
+
+        if ret_wty ≢ 0 {
+            results.append(ret_wty)
+        }
+
+        let int tidx ← self.mod.add_type(ptypes, results)
+        self.fn_decls.append(FnDecl {
+            def_id ← def_id,
+            name ← name,
+            param_defs ← pdefs,
+            param_types ← ptypes,
+            ret_wasm_type ← ret_wty,
+            ret_ty_id ← ret_ty_id,
+            body_node ← ks[7],
+            type_idx ← tidx,
+            wasm_fn_idx ← -1
+        })
+    }
+
+    fn emit_function_decl(FnDecl fd) → void {
+        mut FnState st ← FnState {
+            code ← [],
+            extra_locals ← [],
+            local_defs ← [],
+            local_indices ← [],
+            local_types ← [],
+            param_count ← fd.param_types.length(),
+            ret_wasm_type ← fd.ret_wasm_type,
+            ctrl_depth ← 0,
+            break_depths ← [],
+            cont_depths ← []
+        }
+
+        for range 0 ‥ fd.param_defs.length() let i {
+            st.local_defs.append(fd.param_defs[i])
+            st.local_indices.append(i)
+            st.local_types.append(fd.param_types[i])
+        }
+
+        let int body_id ← fd.body_node
+        self.emit_block(mut st, body_id)
+
+        if self.has_err() then return
+
+        if fd.ret_wasm_type ≢ 0 {
+            st.op(binary.OP_UNREACHABLE)
+        }
+
+        let int fidx ← self.mod.add_func(fd.type_idx, st.extra_locals, st.code)
+        self.mod.add_export(fd.name, binary.KIND_FUNC, fidx)
+    }
+
+    fn emit_entry_block(int block_node) → void {
+        let int tidx ← self.mod.add_type([], [])
+        mut FnState st ← FnState {
+            code ← [],
+            extra_locals ← [],
+            local_defs ← [],
+            local_indices ← [],
+            local_types ← [],
+            param_count ← 0,
+            ret_wasm_type ← 0,
+            ctrl_depth ← 0,
+            break_depths ← [],
+            cont_depths ← []
+        }
+        self.emit_block(mut st, block_node)
+
+        if self.has_err() then return
+
+        let int fidx ← self.mod.add_func(tidx, st.extra_locals, st.code)
+        self.mod.add_export("main", binary.KIND_FUNC, fidx)
+        self.mod.add_export("incipit", binary.KIND_FUNC, fidx)
+    }
+
+    fn emit_block(mut FnState st, int block_node) → void {
+        if hir.is_nil(self.htree, block_node) then return
+
+        let list<int> bks ← hir.kids_or_empty(self.htree, block_node)
+
+        if bks.length() ≺ 2 then return
+
+        let list<int> sks ← hir.kids_or_empty(self.htree, bks[1])
+
+        for range 1 ‥ sks.length() let i {
+            self.emit_stmt(mut st, sks[i])
+
+            if self.has_err() then return
+        }
+    }
+
+    fn emit_stmt(mut FnState st, int stmt_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, stmt_node)
+
+        if ks.length() ≺ 4 then return
+
+        let int payload ← ks[3]
+        let string kind ← hir.head_sym(self.htree, payload)
+        let list<int> pks ← hir.kids_or_empty(self.htree, payload)
+
+        if kind ≡ "local-statement" and pks.length() ≽ 2 {
+            self.emit_local_decl(mut st, pks[1])
+            return
+        }
+
+        if kind ≡ "return" {
+            if pks.length() ≽ 2 and ¬hir.is_nil(self.htree, pks[1]) {
+                self.emit_expr(mut st, pks[1])
+            }
+
+            st.op(binary.OP_RETURN)
+            return
+        }
+
+        if kind ≡ "break" {
+            self.emit_break(mut st)
+            return
+        }
+
+        if kind ≡ "continue" {
+            self.emit_continue(mut st)
+            return
+        }
+
+        if kind ≡ "expr" and pks.length() ≽ 2 {
+            self.emit_expr_stmt(mut st, pks[1])
+            return
+        }
+
+        self.set_err("wasm_unsupported_stmt", kind, «unsupported statement kind: §»(kind))
+    }
+
+    fn emit_local_decl(mut FnState st, int local_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, local_node)
+
+        if ks.length() ≺ 5 then return
+
+        let int def_id ← hir.decode_def_id(self.htree, ks[1])
+        let int ty_id ← hir.parse_int_atom(self.htree, ks[3])
+        let int init_node ← ks[4]
+        let int wty ← self.wasm_val_type(ty_id)
+
+        if wty ≡ 0 then return
+
+        let int lidx ← st.alloc_local(def_id, wty)
+
+        if ¬hir.is_nil(self.htree, init_node) {
+            self.emit_expr(mut st, init_node)
+            st.local_set(lidx)
+        }
+    }
+
+    fn emit_expr_stmt(mut FnState st, int expr_node) → void {
+        let list<int> eks ← hir.kids_or_empty(self.htree, expr_node)
+
+        if eks.length() ≺ 5 then return
+
+        let int ty_id ← hir.parse_int_atom(self.htree, eks[3])
+        let int body ← eks[4]
+        let string kind ← hir.head_sym(self.htree, body)
+
+        if kind ≡ "if" {
+            self.emit_if(mut st, body)
+            return
+        }
+
+        if kind ≡ "while" {
+            self.emit_while(mut st, body)
+            return
+        }
+
+        if kind ≡ "for" {
+            self.emit_for(mut st, body)
+            return
+        }
+
+        if kind ≡ "break" {
+            self.emit_break(mut st)
+            return
+        }
+
+        if kind ≡ "continue" {
+            self.emit_continue(mut st)
+            return
+        }
+
+        if kind ≡ "assign" {
+            self.emit_assign(mut st, body, false)
+            return
+        }
+
+        self.emit_expr(mut st, expr_node)
+
+        if self.wasm_val_type(ty_id) ≢ 0 {
+            st.op(binary.OP_DROP)
+        }
+    }
+
+    fn emit_if(mut FnState st, int if_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, if_node)
+
+        if ks.length() ≺ 3 then return
+
+        self.emit_expr(mut st, ks[1])
+        st.op(binary.OP_IF)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        self.emit_block(mut st, ks[2])
+
+        if ks.length() ≽ 4 and ¬hir.is_nil(self.htree, ks[3]) {
+            st.op(binary.OP_ELSE)
+
+            if hir.head_sym(self.htree, ks[3]) ≡ "block" {
+                self.emit_block(mut st, ks[3])
+            }
+            else {
+                self.emit_expr_stmt(mut st, ks[3])
+            }
+        }
+
+        st.ctrl_depth ← st.ctrl_depth - 1
+        st.op(binary.OP_END)
+    }
+
+    fn emit_while(mut FnState st, int while_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, while_node)
+
+        if ks.length() ≺ 3 then return
+
+        st.op(binary.OP_BLOCK)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        let int break_d ← st.ctrl_depth
+        st.op(binary.OP_LOOP)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        let int cont_d ← st.ctrl_depth
+        st.break_depths.append(break_d)
+        st.cont_depths.append(cont_d)
+        self.emit_expr(mut st, ks[1])
+        st.op(binary.OP_I32_EQZ)
+        st.op(binary.OP_BR_IF)
+        binary.write_u32(mut st.code, 1)
+        self.emit_block(mut st, ks[2])
+        st.op(binary.OP_BR)
+        binary.write_u32(mut st.code, 0)
+        st.break_depths ← pop_last(st.break_depths)
+        st.cont_depths ← pop_last(st.cont_depths)
+        st.ctrl_depth ← st.ctrl_depth - 2
+        st.op(binary.OP_END)
+        st.op(binary.OP_END)
+    }
+
+    fn emit_for(mut FnState st, int for_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, for_node)
+
+        if ks.length() ≺ 11 or hir.atom_text(self.htree, ks[1]) ≢ "range" {
+            self.set_err("wasm_unsupported_for", "for", "only `for range` loops are currently supported by faber-emit-wasm")
+            return
+        }
+
+        let int var_def ← hir.decode_def_id(self.htree, ks[4])
+        let int range_expr ← ks[7]
+        let int body_block ← ks[11]
+        let list<int> reks ← hir.kids_or_empty(self.htree, range_expr)
+
+        if reks.length() ≺ 5 or hir.head_sym(self.htree, reks[4]) ≢ "range" {
+            self.set_err("wasm_malformed_range", "for-range", "expected (range ...) expression in for loop")
+            return
+        }
+
+        let list<int> rks ← hir.kids_or_empty(self.htree, reks[4])
+        let bool inclusive ← rks.length() ≽ 6 and hir.atom_text(self.htree, rks[5]) ≡ "inclusive"
+        let bool asc_only ← rks.length() ≽ 5 and hir.parse_bool_atom(self.htree, rks[4])
+        let int idx_loc ← st.alloc_local(var_def, binary.VAL_I64)
+        let int end_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int step_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int asc_loc ← st.alloc_local(-1, binary.VAL_I32)
+
+        self.emit_expr(mut st, rks[1])
+        st.local_set(idx_loc)
+        self.emit_expr(mut st, rks[2])
+        st.local_set(end_loc)
+        self.emit_range_step_and_dir(mut st, rks, asc_only, idx_loc, end_loc, step_loc, asc_loc)
+
+        st.op(binary.OP_BLOCK)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        let int break_d ← st.ctrl_depth
+        st.op(binary.OP_LOOP)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        self.emit_range_exit_check(mut st, inclusive, idx_loc, end_loc, asc_loc)
+
+        # Inner block so `continue` jumps to the increment step!
+        st.op(binary.OP_BLOCK)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        let int cont_d ← st.ctrl_depth
+        st.break_depths.append(break_d)
+        st.cont_depths.append(cont_d)
+        self.emit_block(mut st, body_block)
+        st.break_depths ← pop_last(st.break_depths)
+        st.cont_depths ← pop_last(st.cont_depths)
+        st.ctrl_depth ← st.ctrl_depth - 1
+        st.op(binary.OP_END)
+
+        self.emit_range_advance(mut st, idx_loc, step_loc, asc_loc)
+        st.op(binary.OP_BR)
+        binary.write_u32(mut st.code, 0)
+        st.ctrl_depth ← st.ctrl_depth - 2
+        st.op(binary.OP_END)
+        st.op(binary.OP_END)
+    }
+
+    fn emit_range_step_and_dir(mut FnState st, list<int> rks, bool asc_only, int idx_loc, int end_loc, int step_loc, int asc_loc) → void {
+        if rks.length() ≽ 4 and ¬hir.is_nil(self.htree, rks[3]) {
+            self.emit_expr(mut st, rks[3])
+        }
+        else {
+            st.i64_const(1)
+        }
+
+        st.local_set(step_loc)
+
+        if asc_only {
+            st.i32_const(1)
+        }
+        else {
+            st.local_get(idx_loc)
+            st.local_get(end_loc)
+            st.op(binary.OP_I64_LE_S)
+        }
+
+        st.local_set(asc_loc)
+    }
+
+    fn emit_range_exit_check(mut FnState st, bool inclusive, int idx_loc, int end_loc, int asc_loc) → void {
+        st.local_get(asc_loc)
+        st.op(binary.OP_IF)
+        st.op(binary.VAL_I32)
+        st.local_get(idx_loc)
+        st.local_get(end_loc)
+        st.op(when inclusive then binary.OP_I64_GT_S else binary.OP_I64_GE_S)
+        st.op(binary.OP_ELSE)
+        st.local_get(idx_loc)
+        st.local_get(end_loc)
+        st.op(when inclusive then binary.OP_I64_LT_S else binary.OP_I64_LE_S)
+        st.op(binary.OP_END)
+        st.op(binary.OP_BR_IF)
+        binary.write_u32(mut st.code, 1)
+    }
+
+    fn emit_range_advance(mut FnState st, int idx_loc, int step_loc, int asc_loc) → void {
+        st.local_get(asc_loc)
+        st.op(binary.OP_IF)
+        st.op(binary.BLOCK_VOID)
+        st.local_get(idx_loc)
+        st.local_get(step_loc)
+        st.op(binary.OP_I64_ADD)
+        st.local_set(idx_loc)
+        st.op(binary.OP_ELSE)
+        st.local_get(idx_loc)
+        st.local_get(step_loc)
+        st.op(binary.OP_I64_SUB)
+        st.local_set(idx_loc)
+        st.op(binary.OP_END)
+    }
+
+    fn emit_break(mut FnState st) → void {
+        if st.break_depths.length() ≡ 0 {
+            self.set_err("wasm_invalid_break", "break", "break outside loop")
+            return
+        }
+
+        let int target ← st.break_depths[st.break_depths.length() - 1]
+        st.op(binary.OP_BR)
+        let int rel ← st.ctrl_depth - target
+        binary.write_u32(mut st.code, rel)
+    }
+
+    fn emit_continue(mut FnState st) → void {
+        if st.cont_depths.length() ≡ 0 {
+            self.set_err("wasm_invalid_continue", "continue", "continue outside loop")
+            return
+        }
+
+        let int target ← st.cont_depths[st.cont_depths.length() - 1]
+        st.op(binary.OP_BR)
+        let int rel ← st.ctrl_depth - target
+        binary.write_u32(mut st.code, rel)
+    }
+
+    fn emit_assign(mut FnState st, int assign_node, bool keep_val) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, assign_node)
+
+        if ks.length() ≺ 3 then return
+
+        let list<int> lks ← hir.kids_or_empty(self.htree, ks[1])
+
+        if lks.length() ≺ 5 then return
+
+        let int lhs_body ← lks[4]
+        let string lkind ← hir.head_sym(self.htree, lhs_body)
+
+        if lkind ≡ "path" {
+            let list<int> pks ← hir.kids_or_empty(self.htree, lhs_body)
+            let int def_id ← hir.decode_def_id(self.htree, pks[1])
+            let int lidx ← st.find_local(def_id)
+
+            if lidx ≺ 0 {
+                self.set_err("wasm_unknown_local", "assign", "assignment to unknown local variable")
+                return
+            }
+
+            self.emit_expr(mut st, ks[2])
+
+            if keep_val {
+                st.op(binary.OP_LOCAL_TEE)
+                binary.write_u32(mut st.code, lidx)
+            }
+            else {
+                st.local_set(lidx)
+            }
+
+            return
+        }
+
+        if lkind ≡ "field" {
+            self.emit_field_assign(mut st, lhs_body, ks[2])
+            return
+        }
+
+        if lkind ≡ "index" {
+            self.emit_index_assign(mut st, lhs_body, ks[2])
+            return
+        }
+
+        self.set_err("wasm_unsupported_assign", lkind, «unsupported assignment target: §»(lkind))
+    }
+
+    fn emit_index_assign(mut FnState st, int idx_body, int rhs_expr) → void {
+        let list<int> iks ← hir.kids_or_empty(self.htree, idx_body)
+        let list<int> cks ← hir.kids_or_empty(self.htree, iks[1])
+        let int cty ← when cks.length() ≽ 4 then hir.parse_int_atom(self.htree, cks[3]) else -1
+        let string ekind ← self.array_elem_kind(cty)
+        self.emit_expr(mut st, iks[1])
+        self.emit_expr(mut st, iks[2])
+        self.emit_expr(mut st, rhs_expr)
+
+        if ekind ≡ "float" {
+            st.call(self.mod.imp_array_set_f64)
+            return
+        }
+
+        if is_i32_handle_kind(ekind) {
+            st.op(binary.OP_I64_EXTEND_I32_S)
+        }
+
+        st.call(self.mod.imp_array_set)
+    }
+
+    fn emit_field_assign(mut FnState st, int field_body, int rhs_expr) → void {
+        let list<int> fks ← hir.kids_or_empty(self.htree, field_body)
+        let list<int> oks ← hir.kids_or_empty(self.htree, fks[1])
+        let int obj_ty ← hir.parse_int_atom(self.htree, oks[3])
+        let string fname ← hir.atom_text(self.htree, fks[2])
+        let int sidx ← self.mod.find_struct_by_def(self.struct_def_of_type(obj_ty))
+
+        if sidx ≺ 0 {
+            self.set_err("wasm_unknown_struct", "field-assign", "field assignment on unknown struct")
+            return
+        }
+
+        let mb.StructMeta sm ← self.mod.structs[sidx]
+        let int slot ← find_string_idx(sm.field_names, fname)
+
+        if slot ≺ 0 {
+            self.set_err("wasm_unknown_field", fname, «unknown struct field: §»(fname))
+            return
+        }
+
+        self.emit_expr(mut st, fks[1])
+        st.i32_const(slot)
+        self.emit_expr(mut st, rhs_expr)
+        let int fty ← sm.field_types[slot]
+
+        if fty ≡ binary.VAL_I64 {
+            st.call(self.mod.imp_field_set_i64)
+        }
+        elif fty ≡ binary.VAL_F64 {
+            st.call(self.mod.imp_field_set_f64)
+        }
+        else {
+            st.call(self.mod.imp_field_set_i32)
+        }
+    }
+
+    fn emit_expr(mut FnState st, int expr_node) → void {
+        let list<int> eks ← hir.kids_or_empty(self.htree, expr_node)
+
+        if eks.length() ≺ 5 then return
+
+        let int ty_id ← hir.parse_int_atom(self.htree, eks[3])
+        let int body ← eks[4]
+        let string kind ← hir.head_sym(self.htree, body)
+
+        switch kind {
+            case "literal" { self.emit_literal(mut st, body) }
+            case "path" { self.emit_path(mut st, body) }
+            case "binary" { self.emit_binary(mut st, body, ty_id) }
+            case "unary" { self.emit_unary(mut st, body, ty_id) }
+            case "call" { self.emit_call(mut st, body) }
+            case "method-call" { self.emit_method_call(mut st, body) }
+            case "format-call" { self.emit_format_call(mut st, body) }
+            case "ascribe" { self.emit_ascribe(mut st, body) }
+            case "field" { self.emit_field(mut st, body) }
+            case "array" { self.emit_array(mut st, body, ty_id) }
+            case "index" { self.emit_index(mut st, body, ty_id) }
+            case "conversion" { self.emit_conversion(mut st, body, ty_id) }
+            case "assign" { self.emit_assign(mut st, body, true) }
+            default { self.set_err("wasm_unsupported_expr", kind, «unsupported expression kind: §»(kind)) }
+        }
+    }
+
+    fn emit_literal(mut FnState st, int lit_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, lit_node)
+
+        if ks.length() ≺ 2 then return
+
+        let int inner ← ks[1]
+        let string lkind ← hir.head_sym(self.htree, inner)
+        let list<int> iks ← hir.kids_or_empty(self.htree, inner)
+
+        if lkind ≡ "int" and iks.length() ≽ 2 {
+            st.i64_const(hir.parse_int_atom(self.htree, iks[1]))
+            return
+        }
+
+        if lkind ≡ "bool" and iks.length() ≽ 2 {
+            st.i32_const(when hir.parse_bool_atom(self.htree, iks[1]) then 1 else 0)
+            return
+        }
+
+        if lkind ≡ "float-text" and iks.length() ≽ 2 {
+            let list<int> bks ← hir.kids_or_empty(self.htree, iks[1])
+
+            if bks.length() ≽ 2 {
+                let int bits ← hir.parse_int_atom(self.htree, bks[1])
+                st.op(binary.OP_F64_CONST)
+                binary.write_f64_bits(mut st.code, bits)
+                return
+            }
+        }
+
+        if lkind ≡ "string" and iks.length() ≽ 2 {
+            self.emit_text_const(mut st, hir.atom_text(self.htree, iks[1]))
+            return
+        }
+
+        self.set_err("wasm_unsupported_literal", lkind, «unsupported literal kind: §»(lkind))
+    }
+
+    fn emit_text_const(mut FnState st, string s) → void {
+        let list<int> loc ← self.mod.intern_string(s)
+        st.i32_const(loc[0])
+        st.i32_const(loc[1])
+        st.call(self.mod.imp_text_from_mem)
+    }
+
+    fn emit_path(mut FnState st, int path_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, path_node)
+
+        if ks.length() ≺ 2 then return
+
+        let int def_id ← hir.decode_def_id(self.htree, ks[1])
+        let int lidx ← st.find_local(def_id)
+
+        if lidx ≽ 0 {
+            st.local_get(lidx)
+            return
+        }
+
+        let int cexpr ← self.find_const_expr(def_id)
+
+        if cexpr ≽ 0 {
+            self.emit_expr(mut st, cexpr)
+            return
+        }
+
+        self.set_err("wasm_unknown_path", "path", "unresolved identifier path in expression")
+    }
+
+    fn emit_unary(mut FnState st, int unary_node, int ty_id) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, unary_node)
+
+        if ks.length() ≺ 3 then return
+
+        let string op ← hir.atom_text(self.htree, ks[1])
+        let string tk ← self.type_kind(ty_id)
+
+        if op ≡ "neg" {
+            if tk ≡ "float" {
+                self.emit_expr(mut st, ks[2])
+                st.op(binary.OP_F64_NEG)
+                return
+            }
+
+            st.i64_const(0)
+            self.emit_expr(mut st, ks[2])
+            st.op(binary.OP_I64_SUB)
+            return
+        }
+
+        if op ≡ "not" {
+            self.emit_expr(mut st, ks[2])
+            st.op(binary.OP_I32_EQZ)
+            return
+        }
+
+        if op ≡ "bit-not" {
+            self.emit_expr(mut st, ks[2])
+            st.i64_const(-1)
+            st.op(binary.OP_I64_XOR)
+            return
+        }
+
+        self.set_err("wasm_unsupported_unary", op, «unsupported unary op: §»(op))
+    }
+
+    fn emit_short_circuit_bool(mut FnState st, string op, int lhs_node, int rhs_node) → void {
+        self.emit_expr(mut st, lhs_node)
+        st.op(binary.OP_IF)
+        st.op(binary.VAL_I32)
+
+        if op ≡ "and" {
+            self.emit_expr(mut st, rhs_node)
+            st.op(binary.OP_ELSE)
+            st.i32_const(0)
+        }
+        else {
+            st.i32_const(1)
+            st.op(binary.OP_ELSE)
+            self.emit_expr(mut st, rhs_node)
+        }
+
+        st.op(binary.OP_END)
+    }
+
+    fn emit_string_binop(mut FnState st, string op) → void {
+        switch op {
+            case "add" { st.call(self.mod.imp_text_concat) }
+            case "eq" { st.call(self.mod.imp_text_eq) }
+            case "not-eq", "ne" {
+                st.call(self.mod.imp_text_eq)
+                st.op(binary.OP_I32_EQZ)
+            }
+            case "lt" {
+                st.call(self.mod.imp_text_cmp)
+                st.i32_const(0)
+                st.op(binary.OP_I32_LT_S)
+            }
+            case "lt-eq", "le" {
+                st.call(self.mod.imp_text_cmp)
+                st.i32_const(0)
+                st.op(binary.OP_I32_LE_S)
+            }
+            case "gt" {
+                st.call(self.mod.imp_text_cmp)
+                st.i32_const(0)
+                st.op(binary.OP_I32_GT_S)
+            }
+            case "gt-eq", "ge" {
+                st.call(self.mod.imp_text_cmp)
+                st.i32_const(0)
+                st.op(binary.OP_I32_GE_S)
+            }
+            default {
+                self.set_err("wasm_unsupported_binop", op, «unsupported string binary op: §»(op))
+            }
+        }
+    }
+
+    fn emit_binary(mut FnState st, int bin_node, int res_ty_id) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, bin_node)
+
+        if ks.length() ≺ 4 then return
+
+        let string op ← hir.atom_text(self.htree, ks[1])
+        let list<int> lks ← hir.kids_or_empty(self.htree, ks[2])
+        let int lty ← when lks.length() ≽ 4 then hir.parse_int_atom(self.htree, lks[3]) else res_ty_id
+        let string tk ← self.type_kind(lty)
+
+        if tk ≡ "bool" and (op ≡ "and" or op ≡ "or") {
+            self.emit_short_circuit_bool(mut st, op, ks[2], ks[3])
+            return
+        }
+
+        self.emit_expr(mut st, ks[2])
+        self.emit_expr(mut st, ks[3])
+
+        switch tk {
+            case "string" { self.emit_string_binop(mut st, op) }
+            case "float" { self.emit_f64_binop(mut st, op) }
+            case "bool" { self.emit_bool_binop(mut st, op) }
+            case "int" { self.emit_i64_binop(mut st, op) }
+            default {
+                self.set_err("wasm_unsupported_binop", «§ §»(tk, op), «unsupported binary op `§` on type kind `§`»(op, tk))
+            }
+        }
+    }
+
+    fn emit_i64_floor_div(mut FnState st) → void {
+        let int rhs_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int lhs_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int q_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int r_loc ← st.alloc_local(-1, binary.VAL_I64)
+        st.local_set(rhs_loc)
+        st.local_set(lhs_loc)
+        st.local_get(lhs_loc)
+        st.local_get(rhs_loc)
+        st.op(binary.OP_I64_DIV_S)
+        st.local_set(q_loc)
+        st.local_get(lhs_loc)
+        st.local_get(rhs_loc)
+        st.op(binary.OP_I64_REM_S)
+        st.local_set(r_loc)
+        st.local_get(r_loc)
+        st.i64_const(0)
+        st.op(binary.OP_I64_NE)
+        st.local_get(r_loc)
+        st.i64_const(0)
+        st.op(binary.OP_I64_LT_S)
+        st.local_get(rhs_loc)
+        st.i64_const(0)
+        st.op(binary.OP_I64_LT_S)
+        st.op(binary.OP_I32_NE)
+        st.op(binary.OP_I32_AND)
+        st.op(binary.OP_IF)
+        st.op(binary.BLOCK_VOID)
+        st.local_get(q_loc)
+        st.i64_const(1)
+        st.op(binary.OP_I64_SUB)
+        st.local_set(q_loc)
+        st.op(binary.OP_END)
+        st.local_get(q_loc)
+    }
+
+    fn emit_i64_floor_mod(mut FnState st) → void {
+        let int rhs_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int lhs_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int r_loc ← st.alloc_local(-1, binary.VAL_I64)
+        st.local_set(rhs_loc)
+        st.local_set(lhs_loc)
+        st.local_get(lhs_loc)
+        st.local_get(rhs_loc)
+        st.op(binary.OP_I64_REM_S)
+        st.local_set(r_loc)
+        st.local_get(r_loc)
+        st.i64_const(0)
+        st.op(binary.OP_I64_NE)
+        st.local_get(r_loc)
+        st.i64_const(0)
+        st.op(binary.OP_I64_LT_S)
+        st.local_get(rhs_loc)
+        st.i64_const(0)
+        st.op(binary.OP_I64_LT_S)
+        st.op(binary.OP_I32_NE)
+        st.op(binary.OP_I32_AND)
+        st.op(binary.OP_IF)
+        st.op(binary.BLOCK_VOID)
+        st.local_get(r_loc)
+        st.local_get(rhs_loc)
+        st.op(binary.OP_I64_ADD)
+        st.local_set(r_loc)
+        st.op(binary.OP_END)
+        st.local_get(r_loc)
+    }
+
+    fn emit_i64_binop(mut FnState st, string op) → void {
+        switch op {
+            case "add" { st.op(binary.OP_I64_ADD) }
+            case "sub" { st.op(binary.OP_I64_SUB) }
+            case "mul" { st.op(binary.OP_I64_MUL) }
+            case "div", "floor-div" { self.emit_i64_floor_div(mut st) }
+            case "mod", "rem" { self.emit_i64_floor_mod(mut st) }
+            case "bit-and" { st.op(binary.OP_I64_AND) }
+            case "bit-or" { st.op(binary.OP_I64_OR) }
+            case "bit-xor" { st.op(binary.OP_I64_XOR) }
+            case "shl" { st.op(binary.OP_I64_SHL) }
+            case "shr" { st.op(binary.OP_I64_SHR_S) }
+            case "eq" { st.op(binary.OP_I64_EQ) }
+            case "not-eq" { st.op(binary.OP_I64_NE) }
+            case "ne" { st.op(binary.OP_I64_NE) }
+            case "lt" { st.op(binary.OP_I64_LT_S) }
+            case "lt-eq" { st.op(binary.OP_I64_LE_S) }
+            case "le" { st.op(binary.OP_I64_LE_S) }
+            case "gt" { st.op(binary.OP_I64_GT_S) }
+            case "gt-eq" { st.op(binary.OP_I64_GE_S) }
+            case "ge" { st.op(binary.OP_I64_GE_S) }
+            default { self.set_err("wasm_unsupported_binop", op, «unsupported i64 binary op: §»(op)) }
+        }
+    }
+
+    fn emit_f64_binop(mut FnState st, string op) → void {
+        switch op {
+            case "add" { st.op(binary.OP_F64_ADD) }
+            case "sub" { st.op(binary.OP_F64_SUB) }
+            case "mul" { st.op(binary.OP_F64_MUL) }
+            case "div" { st.op(binary.OP_F64_DIV) }
+            case "eq" { st.op(binary.OP_F64_EQ) }
+            case "not-eq" { st.op(binary.OP_F64_NE) }
+            case "ne" { st.op(binary.OP_F64_NE) }
+            case "lt" { st.op(binary.OP_F64_LT) }
+            case "lt-eq" { st.op(binary.OP_F64_LE) }
+            case "le" { st.op(binary.OP_F64_LE) }
+            case "gt" { st.op(binary.OP_F64_GT) }
+            case "gt-eq" { st.op(binary.OP_F64_GE) }
+            case "ge" { st.op(binary.OP_F64_GE) }
+            default { self.set_err("wasm_unsupported_binop", op, «unsupported f64 binary op: §»(op)) }
+        }
+    }
+
+    fn emit_bool_binop(mut FnState st, string op) → void {
+        switch op {
+            case "and" { st.op(binary.OP_I32_AND) }
+            case "or" { st.op(binary.OP_I32_OR) }
+            case "eq" { st.op(binary.OP_I32_EQ) }
+            case "not-eq" { st.op(binary.OP_I32_NE) }
+            case "ne" { st.op(binary.OP_I32_NE) }
+            default { self.set_err("wasm_unsupported_binop", op, «unsupported bool binary op: §»(op)) }
+        }
+    }
+
+    fn emit_conversion(mut FnState st, int conv_node, int target_ty) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, conv_node)
+
+        if ks.length() ≺ 2 then return
+
+        let list<int> sks ← hir.kids_or_empty(self.htree, ks[1])
+        let int src_ty ← when sks.length() ≽ 4 then hir.parse_int_atom(self.htree, sks[3]) else -1
+        let string sk ← self.type_kind(src_ty)
+        let string tk ← self.type_kind(target_ty)
+        self.emit_expr(mut st, ks[1])
+
+        if sk ≡ "int" and tk ≡ "float" {
+            st.op(binary.OP_F64_CONVERT_I64_S)
+        }
+        elif sk ≡ "float" and tk ≡ "int" {
+            st.op(binary.OP_I64_TRUNC_F64_S)
+        }
+    }
+
+    fn emit_call(mut FnState st, int call_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, call_node)
+
+        if ks.length() ≺ 4 then return
+
+        let list<int> cks ← hir.kids_or_empty(self.htree, ks[1])
+
+        if cks.length() ≺ 5 or hir.head_sym(self.htree, cks[4]) ≢ "path" {
+            self.set_err("wasm_unsupported_call", "call", "indirect calls are not supported by faber-emit-wasm")
+            return
+        }
+
+        let list<int> pks ← hir.kids_or_empty(self.htree, cks[4])
+        let int def_id ← hir.decode_def_id(self.htree, pks[1])
+        let int fi ← self.find_fn_by_def(def_id)
+
+        if fi ≺ 0 {
+            self.set_err("wasm_unknown_callee", "call", "call to unresolved function")
+            return
+        }
+
+        let list<int> aks ← hir.kids_or_empty(self.htree, ks[3])
+
+        for range 1 ‥ aks.length() let i {
+            let list<int> arg ← hir.kids_or_empty(self.htree, aks[i])
+
+            if arg.length() ≽ 5 {
+                self.emit_expr(mut st, arg[4])
+            }
+        }
+
+        st.call(self.fn_decls[fi].wasm_fn_idx)
+    }
+
+    fn emit_method_call(mut FnState st, int mc_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, mc_node)
+
+        if ks.length() ≺ 5 then return
+
+        let int recv ← ks[1]
+        let string mname ← hir.atom_text(self.htree, ks[2])
+        let list<int> aks ← hir.kids_or_empty(self.htree, ks[4])
+        let list<int> rks ← hir.kids_or_empty(self.htree, recv)
+
+        # Check for console.* calls
+        if rks.length() ≽ 5 and hir.head_sym(self.htree, rks[4]) ≡ "path" {
+            let list<int> pks ← hir.kids_or_empty(self.htree, rks[4])
+            let int rdef ← hir.decode_def_id(self.htree, pks[1])
+
+            if self.is_console_def(rdef) {
+                self.emit_console_call(mut st, mname, aks)
+                return
+            }
+        }
+
+        let int recv_ty ← when rks.length() ≽ 4 then hir.parse_int_atom(self.htree, rks[3]) else -1
+        let string rkind ← self.type_kind(recv_ty)
+
+        if rkind ≡ "string" {
+            self.emit_string_method(mut st, recv, mname, aks)
+            return
+        }
+
+        if rkind ≡ "array" {
+            self.emit_array_method(mut st, recv, recv_ty, mname, aks)
+            return
+        }
+
+        self.set_err("wasm_unsupported_method", mname, «unsupported method '§' on §»(mname, rkind))
+    }
+
+    fn emit_console_call(mut FnState st, string mname, list<int> aks) → void {
+        if mname ≢ "write_line" and mname ≢ "print" and mname ≢ "warn_line" and mname ≢ "debug_line" {
+            self.set_err("wasm_unsupported_console", mname, «unsupported console method: §»(mname))
+            return
+        }
+
+        if aks.length() ≺ 2 then return
+
+        let list<int> arg ← hir.kids_or_empty(self.htree, aks[1])
+
+        if arg.length() ≺ 5 then return
+
+        let int aexpr ← arg[4]
+        let list<int> aeks ← hir.kids_or_empty(self.htree, aexpr)
+        let string akind ← self.type_kind(when aeks.length() ≽ 4 then hir.parse_int_atom(self.htree, aeks[3]) else -1)
+        self.emit_expr(mut st, aexpr)
+
+        if akind ≡ "int" {
+            st.call(self.mod.imp_print_i64)
+        }
+        elif akind ≡ "float" {
+            st.call(self.mod.imp_print_f64)
+        }
+        elif akind ≡ "bool" {
+            st.call(self.mod.imp_print_bool)
+        }
+        else {
+            st.call(self.mod.imp_print_text)
+        }
+    }
+
+    fn emit_string_method(mut FnState st, int recv, string mname, list<int> aks) → void {
+        self.emit_expr(mut st, recv)
+
+        for range 1 ‥ aks.length() let i {
+            let list<int> arg ← hir.kids_or_empty(self.htree, aks[i])
+
+            if arg.length() ≽ 5 {
+                self.emit_expr(mut st, arg[4])
+            }
+        }
+
+        switch mname {
+            case "longitudo" { st.call(self.mod.imp_text_length) }
+            case "length" { st.call(self.mod.imp_text_length) }
+            case "maiuscula" { st.call(self.mod.imp_text_uppercase) }
+            case "uppercase" { st.call(self.mod.imp_text_uppercase) }
+            case "minuscula" { st.call(self.mod.imp_text_lowercase) }
+            case "lowercase" { st.call(self.mod.imp_text_lowercase) }
+            case "recide" { st.call(self.mod.imp_text_trim) }
+            case "trim" { st.call(self.mod.imp_text_trim) }
+            case "continet" { st.call(self.mod.imp_text_contains) }
+            case "contains" { st.call(self.mod.imp_text_contains) }
+            case "initium" { st.call(self.mod.imp_text_starts_with) }
+            case "starts_with" { st.call(self.mod.imp_text_starts_with) }
+            case "finis" { st.call(self.mod.imp_text_ends_with) }
+            case "ends_with" { st.call(self.mod.imp_text_ends_with) }
+            case "muta" { st.call(self.mod.imp_text_replace) }
+            case "replace" { st.call(self.mod.imp_text_replace) }
+            default { self.set_err("wasm_unsupported_string_method", mname, «unsupported string method: §»(mname)) }
+        }
+    }
+
+    fn emit_array_method(mut FnState st, int recv, int recv_ty, string mname, list<int> aks) → void {
+        let string ekind ← self.array_elem_kind(recv_ty)
+        self.emit_expr(mut st, recv)
+
+        for range 1 ‥ aks.length() let i {
+            let list<int> arg ← hir.kids_or_empty(self.htree, aks[i])
+
+            if arg.length() ≽ 5 {
+                self.emit_expr(mut st, arg[4])
+
+                if ekind ≡ "string" or ekind ≡ "bool" or ekind ≡ "struct" {
+                    st.op(binary.OP_I64_EXTEND_I32_S)
+                }
+            }
+        }
+
+        self.emit_array_method_call(mut st, mname, ekind)
+    }
+
+    fn emit_array_method_call(mut FnState st, string mname, string ekind) → void {
+        let bool narrow ← is_i32_handle_kind(ekind)
+        let bool is_f64 ← ekind ≡ "float"
+
+        switch mname {
+            case "appende", "append", "push" {
+                st.call(when is_f64 then self.mod.imp_array_push_f64 else self.mod.imp_array_push)
+                st.op(binary.OP_DROP)
+            }
+            case "longitudo", "length" { st.call(self.mod.imp_array_length) }
+            case "inanis", "is_empty" { st.call(self.mod.imp_array_is_empty) }
+            case "continet", "contains" {
+                if is_f64 {
+                    self.set_err("wasm_unsupported_array_method", mname, "contains on list<float> is not yet supported")
+                    return
+                }
+                st.call(self.mod.imp_array_contains)
+            }
+            case "inversa", "reverse" { st.call(self.mod.imp_array_reverse) }
+            case "ordinata", "sort" { st.call(self.mod.imp_array_sort) }
+            case "summa", "sum" {
+                if is_f64 {
+                    self.set_err("wasm_unsupported_array_method", mname, "sum on list<float> is not yet supported")
+                    return
+                }
+                st.call(self.mod.imp_array_sum_i64)
+            }
+            case "prima", "primus", "first" {
+                if is_f64 {
+                    st.call(self.mod.imp_array_first_f64)
+                }
+                else {
+                    st.call(self.mod.imp_array_first)
+                    if narrow then st.op(binary.OP_I32_WRAP_I64)
+                }
+            }
+            case "ultima", "ultimus", "last" {
+                if is_f64 {
+                    st.call(self.mod.imp_array_last_f64)
+                }
+                else {
+                    st.call(self.mod.imp_array_last)
+                    if narrow then st.op(binary.OP_I32_WRAP_I64)
+                }
+            }
+            default { self.set_err("wasm_unsupported_array_method", mname, «unsupported list method: §»(mname)) }
+        }
+    }
+
+    fn emit_format_call(mut FnState st, int fc_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, fc_node)
+
+        if ks.length() ≺ 3 then return
+
+        let string tpl ← hir.atom_text(self.htree, ks[1])
+        let list<string> parts ← tpl.split("§")
+        let list<int> aks ← hir.kids_or_empty(self.htree, ks[2])
+        self.emit_text_const(mut st, when parts.length() ≻ 0 then parts[0] else "")
+
+        for range 1 ‥ aks.length() let i {
+            let int aexpr ← aks[i]
+            let list<int> aeks ← hir.kids_or_empty(self.htree, aexpr)
+            let string akind ← self.type_kind(when aeks.length() ≽ 4 then hir.parse_int_atom(self.htree, aeks[3]) else -1)
+            self.emit_expr(mut st, aexpr)
+
+            if akind ≡ "int" {
+                st.call(self.mod.imp_text_from_i64)
+            }
+            elif akind ≡ "float" {
+                st.call(self.mod.imp_text_from_f64)
+            }
+            elif akind ≡ "bool" {
+                st.call(self.mod.imp_text_from_bool)
+            }
+
+            st.call(self.mod.imp_text_concat)
+
+            if i ≺ parts.length() and parts[i].length() ≻ 0 {
+                self.emit_text_const(mut st, parts[i])
+                st.call(self.mod.imp_text_concat)
+            }
+        }
+    }
+
+    fn emit_ascribe(mut FnState st, int asc_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, asc_node)
+
+        if ks.length() ≺ 4 then return
+
+        let int ty_id ← hir.parse_int_atom(self.htree, ks[2])
+        let int sidx ← self.mod.find_struct_by_def(self.struct_def_of_type(ty_id))
+
+        if sidx ≺ 0 {
+            self.set_err("wasm_unsupported_ascribe", "ascribe", "ascribe on non-struct type is not supported")
+            return
+        }
+
+        let mb.StructMeta sm ← self.mod.structs[sidx]
+        let list<int> eks ← hir.kids_or_empty(self.htree, ks[3])
+        mut list<int> ordered_exprs ← []
+
+        for range 0 ‥ sm.field_names.length() let ? {
+            ordered_exprs.append(-1)
+        }
+
+        for range 1 ‥ eks.length() let i {
+            let list<int> ofk ← hir.kids_or_empty(self.htree, eks[i])
+
+            if ofk.length() ≺ 3 then continue
+
+            let list<int> idk ← hir.kids_or_empty(self.htree, ofk[1])
+            let string fname ← when idk.length() ≽ 2 then hir.atom_text(self.htree, idk[1]) else ""
+            let int slot ← find_string_idx(sm.field_names, fname)
+
+            if slot ≽ 0 {
+                ordered_exprs[slot] ← ofk[2]
+            }
+        }
+
+        st.i32_const(sm.genus_id)
+
+        for range 0 ‥ ordered_exprs.length() let i {
+            if ordered_exprs[i] ≽ 0 {
+                self.emit_expr(mut st, ordered_exprs[i])
+            }
+            else {
+                st.i64_const(0)
+            }
+        }
+
+        st.call(sm.ctor_import_idx)
+    }
+
+    fn emit_field(mut FnState st, int field_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, field_node)
+
+        if ks.length() ≺ 3 then return
+
+        let list<int> oks ← hir.kids_or_empty(self.htree, ks[1])
+        let int obj_ty ← when oks.length() ≽ 4 then hir.parse_int_atom(self.htree, oks[3]) else -1
+        let string fname ← hir.atom_text(self.htree, ks[2])
+        let int sidx ← self.mod.find_struct_by_def(self.struct_def_of_type(obj_ty))
+
+        if sidx ≺ 0 {
+            self.set_err("wasm_unknown_struct", "field", "field access on unknown struct")
+            return
+        }
+
+        let mb.StructMeta sm ← self.mod.structs[sidx]
+        let int slot ← find_string_idx(sm.field_names, fname)
+
+        if slot ≺ 0 {
+            self.set_err("wasm_unknown_field", fname, «unknown struct field: §»(fname))
+            return
+        }
+
+        self.emit_expr(mut st, ks[1])
+        st.i32_const(slot)
+        let int fty ← sm.field_types[slot]
+
+        if fty ≡ binary.VAL_I64 {
+            st.call(self.mod.imp_field_get_i64)
+        }
+        elif fty ≡ binary.VAL_F64 {
+            st.call(self.mod.imp_field_get_f64)
+        }
+        else {
+            st.call(self.mod.imp_field_get_i32)
+        }
+    }
+
+    fn emit_array(mut FnState st, int arr_node, int ty_id) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, arr_node)
+        let string ekind ← self.array_elem_kind(ty_id)
+        let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+        st.i32_const(1)
+        st.call(self.mod.imp_array_new)
+        st.local_set(h_loc)
+
+        for range 1 ‥ ks.length() let i {
+            let list<int> elk ← hir.kids_or_empty(self.htree, ks[i])
+
+            if elk.length() ≺ 2 then continue
+
+            st.local_get(h_loc)
+            self.emit_expr(mut st, elk[1])
+
+            if ekind ≡ "float" {
+                st.call(self.mod.imp_array_push_f64)
+            }
+            else {
+                if ekind ≡ "string" or ekind ≡ "bool" or ekind ≡ "struct" {
+                    st.op(binary.OP_I64_EXTEND_I32_S)
+                }
+
+                st.call(self.mod.imp_array_push)
+            }
+
+            st.op(binary.OP_DROP)
+        }
+
+        st.local_get(h_loc)
+    }
+
+    fn emit_index(mut FnState st, int idx_node, int res_ty) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, idx_node)
+
+        if ks.length() ≺ 3 then return
+
+        self.emit_expr(mut st, ks[1])
+        self.emit_expr(mut st, ks[2])
+        let string rk ← self.type_kind(res_ty)
+
+        if rk ≡ "float" {
+            st.call(self.mod.imp_array_get_f64)
+            return
+        }
+
+        st.call(self.mod.imp_array_get)
+
+        if rk ≡ "string" or rk ≡ "bool" or rk ≡ "struct" {
+            st.op(binary.OP_I32_WRAP_I64)
+        }
+    }
+}
+
+fn find_string_idx(list<string> items, string target) → int {
+    for range 0 ‥ items.length() let i {
+        if items[i] ≡ target then return i
+    }
+
+    return -1
+}
+
+@ public
+fn new_emitter(sexp.Tree htree, list<int> type_nodes) → WasmEmitter {
+    return WasmEmitter {
+        htree ← htree,
+        type_nodes ← type_nodes,
+        mod ← mb.new_module(),
+        console_defs ← [],
+        const_defs ← [],
+        const_exprs ← [],
+        fn_decls ← [],
+        err_issue ← "",
+        err_shape ← "",
+        err_msg ← ""
+    }
+}
+
+fn primitive_kind(string p) → string {
+    switch p {
+        case "int" { return "int" }
+        case "signed" { return "int" }
+        case "unsigned" { return "int" }
+        case "float" { return "float" }
+        case "decimal" { return "float" }
+        case "bool" { return "bool" }
+        case "string" { return "string" }
+        case "char" { return "string" }
+        case "ascii" { return "string" }
+        case "void" { return "void" }
+        case "none" { return "void" }
+        case "never" { return "void" }
+        default { return "int" }
+    }
+}
+
+fn is_i32_handle_kind(string k) → bool {
+    return k ≡ "string" or k ≡ "bool" or k ≡ "struct"
+}
+
+fn pop_last(list<int> xs) → list<int> {
+    mut list<int> out ← []
+
+    if xs.length() ≼ 1 then return out
+
+    for range 0 ‥ xs.length() - 1 let i {
+        out.append(xs[i])
+    }
+
+    return out
+}
