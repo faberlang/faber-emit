@@ -146,6 +146,9 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
     __faber_rt_v1_text_length(h) {
       return BigInt([...texts.read(h)].length);
     },
+    __faber_rt_v1_text_is_empty(h) {
+      return [...texts.read(h)].length === 0 ? 1 : 0;
+    },
     __faber_rt_v1_text_uppercase(h) {
       return texts.intern(texts.read(h).toUpperCase());
     },
@@ -315,6 +318,11 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
       handles.get(h).entries.set(k, v);
       return h;
     },
+    // ABI spelling; same as map_set (emit/host keep both).
+    __faber_rt_v1_map_put(h, k, v) {
+      handles.get(h).entries.set(k, v);
+      return h;
+    },
     __faber_rt_v1_map_get(h, k) {
       const m = handles.get(h).entries;
       if (!m.has(k)) throw new Error("map key not found");
@@ -326,12 +334,31 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
     __faber_rt_v1_map_length(h) {
       return BigInt(handles.get(h).entries.size);
     },
+    __faber_rt_v1_map_is_empty(h) {
+      return handles.get(h).entries.size === 0 ? 1 : 0;
+    },
+    __faber_rt_v1_map_delete(h, k) {
+      return handles.get(h).entries.delete(k) ? 1 : 0;
+    },
     __faber_rt_v1_set_new(elemKind) {
       return handles.alloc({ kind: "set", elemKind, items: new Set() });
     },
     __faber_rt_v1_set_from_array(arrH) {
       const arr = handles.get(arrH);
       return handles.alloc({ kind: "set", elemKind: arr.elemKind, items: new Set(arr.items) });
+    },
+    __faber_rt_v1_set_add(h, val) {
+      handles.get(h).items.add(val);
+      return h;
+    },
+    __faber_rt_v1_set_contains(h, val) {
+      return handles.get(h).items.has(val) ? 1 : 0;
+    },
+    __faber_rt_v1_set_length(h) {
+      return BigInt(handles.get(h).items.size);
+    },
+    __faber_rt_v1_set_is_empty(h) {
+      return handles.get(h).items.size === 0 ? 1 : 0;
     },
     __faber_rt_v1_set_is_subset(aH, bH) {
       const a = handles.get(aH).items;

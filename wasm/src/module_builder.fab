@@ -78,6 +78,20 @@ class WasmModule {
     mut int imp_text_replace
     mut int imp_text_slice
     mut int imp_text_split
+    mut int imp_text_is_empty
+    mut int imp_map_new
+    mut int imp_map_set
+    mut int imp_map_get
+    mut int imp_map_contains
+    mut int imp_map_length
+    mut int imp_map_is_empty
+    mut int imp_map_delete
+    mut int imp_set_new
+    mut int imp_set_from_array
+    mut int imp_set_add
+    mut int imp_set_contains
+    mut int imp_set_length
+    mut int imp_set_is_empty
     mut int imp_array_new
     mut int imp_array_push
     mut int imp_array_push_f64
@@ -148,6 +162,20 @@ class WasmModule {
         self.imp_text_replace ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_replace", [i32, i32, i32], [i32])
         self.imp_text_slice ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_slice", [i32, i64, i64], [i32])
         self.imp_text_split ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_split", [i32, i32], [i32])
+        self.imp_text_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_is_empty", [i32], [i32])
+        self.imp_map_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_new", [i32, i32], [i32])
+        self.imp_map_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_set", [i32, i64, i64], [i32])
+        self.imp_map_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_get", [i32, i64], [i64])
+        self.imp_map_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_contains", [i32, i64], [i32])
+        self.imp_map_length ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_length", [i32], [i64])
+        self.imp_map_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_is_empty", [i32], [i32])
+        self.imp_map_delete ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_delete", [i32, i64], [i32])
+        self.imp_set_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_new", [i32], [i32])
+        self.imp_set_from_array ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_from_array", [i32], [i32])
+        self.imp_set_add ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_add", [i32, i64], [i32])
+        self.imp_set_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_contains", [i32, i64], [i32])
+        self.imp_set_length ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_length", [i32], [i64])
+        self.imp_set_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_is_empty", [i32], [i32])
         self.imp_array_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_new", [i32], [i32])
         self.imp_array_push ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_push", [i32, i64], [i32])
         self.imp_array_push_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_push_f64", [i32, f64], [i32])
@@ -382,6 +410,22 @@ fn new_module() → WasmModule {
         imp_text_starts_with ← -1,
         imp_text_ends_with ← -1,
         imp_text_replace ← -1,
+        imp_text_slice ← -1,
+        imp_text_split ← -1,
+        imp_text_is_empty ← -1,
+        imp_map_new ← -1,
+        imp_map_set ← -1,
+        imp_map_get ← -1,
+        imp_map_contains ← -1,
+        imp_map_length ← -1,
+        imp_map_is_empty ← -1,
+        imp_map_delete ← -1,
+        imp_set_new ← -1,
+        imp_set_from_array ← -1,
+        imp_set_add ← -1,
+        imp_set_contains ← -1,
+        imp_set_length ← -1,
+        imp_set_is_empty ← -1,
         imp_array_new ← -1,
         imp_array_push ← -1,
         imp_array_push_f64 ← -1,
@@ -399,6 +443,7 @@ fn new_module() → WasmModule {
         imp_array_first_f64 ← -1,
         imp_array_last ← -1,
         imp_array_last_f64 ← -1,
+        imp_array_slice ← -1,
         imp_field_get_i64 ← -1,
         imp_field_get_f64 ← -1,
         imp_field_get_i32 ← -1,

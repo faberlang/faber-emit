@@ -134,6 +134,12 @@ class WasmEmitter {
 
         if head ≡ "array" then return "array"
 
+        if head ≡ "map" then return "map"
+
+        if head ≡ "set" then return "set"
+
+        if head ≡ "option" then return "option"
+
         return "int"
     }
 
@@ -144,9 +150,57 @@ class WasmEmitter {
 
         if k ≡ "float" then return binary.VAL_F64
 
-        if k ≡ "bool" or k ≡ "string" or k ≡ "struct" or k ≡ "array" then return binary.VAL_I32
+        if k ≡ "bool" or k ≡ "string" or k ≡ "struct" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option" {
+            return binary.VAL_I32
+        }
 
         return 0
+    }
+
+    fn map_key_kind(int ty_id) → string {
+        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "map" then return "int"
+
+        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+
+        if ks.length() ≺ 2 then return "int"
+
+        return self.type_kind(hir.parse_int_atom(self.htree, ks[1]))
+    }
+
+    fn map_val_kind(int ty_id) → string {
+        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "map" then return "int"
+
+        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+
+        if ks.length() ≺ 3 then return "int"
+
+        return self.type_kind(hir.parse_int_atom(self.htree, ks[2]))
+    }
+
+    fn set_elem_kind(int ty_id) → string {
+        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "set" then return "int"
+
+        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+
+        if ks.length() ≺ 2 then return "int"
+
+        return self.type_kind(hir.parse_int_atom(self.htree, ks[1]))
+    }
+
+    fn host_kind_code(string k) → int {
+        if k ≡ "float" then return 2
+
+        if k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option" {
+            return 3
+        }
+
+        return 1
     }
 
     fn struct_def_of_type(int ty_id) → int {
@@ -839,6 +893,29 @@ class WasmEmitter {
         let list<int> iks ← hir.kids_or_empty(self.htree, idx_body)
         let list<int> cks ← hir.kids_or_empty(self.htree, iks[1])
         let int cty ← when cks.length() ≽ 4 then hir.parse_int_atom(self.htree, cks[3]) else -1
+        let string ckind ← self.type_kind(cty)
+
+        if ckind ≡ "map" {
+            let string kkind ← self.map_key_kind(cty)
+            let string vkind ← self.map_val_kind(cty)
+            self.emit_expr(mut st, iks[1])
+            self.emit_expr(mut st, iks[2])
+
+            if is_i32_handle_kind(kkind) {
+                st.op(binary.OP_I64_EXTEND_I32_S)
+            }
+
+            self.emit_expr(mut st, rhs_expr)
+
+            if is_i32_handle_kind(vkind) {
+                st.op(binary.OP_I64_EXTEND_I32_S)
+            }
+
+            st.call(self.mod.imp_map_set)
+            st.op(binary.OP_DROP)
+            return
+        }
+
         let string ekind ← self.array_elem_kind(cty)
         self.emit_expr(mut st, iks[1])
         self.emit_expr(mut st, iks[2])
@@ -902,7 +979,7 @@ class WasmEmitter {
         let string kind ← hir.head_sym(self.htree, body)
 
         switch kind {
-            case "literal" { self.emit_literal(mut st, body) }
+            case "literal" { self.emit_literal_typed(mut st, body, ty_id) }
             case "path" { self.emit_path(mut st, body) }
             case "binary" { self.emit_binary(mut st, body, ty_id) }
             case "unary" { self.emit_unary(mut st, body, ty_id) }
@@ -913,6 +990,7 @@ class WasmEmitter {
             case "field" { self.emit_field(mut st, body) }
             case "array" { self.emit_array(mut st, body, ty_id) }
             case "index" { self.emit_index(mut st, body, ty_id) }
+            case "empty" { self.emit_empty(mut st, ty_id) }
             case "conversion" { self.emit_conversion(mut st, body, ty_id) }
             case "assign" { self.emit_assign(mut st, body, true) }
             default { self.set_err("wasm_unsupported_expr", kind, «unsupported expression kind: §»(kind)) }
@@ -920,6 +998,11 @@ class WasmEmitter {
     }
 
     fn emit_literal(mut FnState st, int lit_node) → void {
+        # Prefer typed emit_literal_typed when the surrounding expr type is known.
+        self.emit_literal_typed(mut st, lit_node, -1)
+    }
+
+    fn emit_literal_typed(mut FnState st, int lit_node, int ty_id) → void {
         let list<int> ks ← hir.kids_or_empty(self.htree, lit_node)
 
         if ks.length() ≺ 2 then return
@@ -927,6 +1010,11 @@ class WasmEmitter {
         let int inner ← ks[1]
         let string lkind ← hir.head_sym(self.htree, inner)
         let list<int> iks ← hir.kids_or_empty(self.htree, inner)
+
+        if lkind ≡ "json" and self.type_kind(ty_id) ≡ "map" {
+            self.emit_json_map(mut st, inner, ty_id)
+            return
+        }
 
         if lkind ≡ "int" and iks.length() ≽ 2 {
             st.i64_const(hir.parse_int_atom(self.htree, iks[1]))
@@ -1315,6 +1403,16 @@ class WasmEmitter {
             return
         }
 
+        if rkind ≡ "map" {
+            self.emit_map_method(mut st, recv, recv_ty, mname, aks)
+            return
+        }
+
+        if rkind ≡ "set" {
+            self.emit_set_method(mut st, recv, recv_ty, mname, aks)
+            return
+        }
+
         self.set_err("wasm_unsupported_method", mname, «unsupported method '§' on §»(mname, rkind))
     }
 
@@ -1363,6 +1461,7 @@ class WasmEmitter {
         switch mname {
             case "longitudo" { st.call(self.mod.imp_text_length) }
             case "length" { st.call(self.mod.imp_text_length) }
+            case "inanis", "is_empty" { st.call(self.mod.imp_text_is_empty) }
             case "maiuscula" { st.call(self.mod.imp_text_uppercase) }
             case "uppercase" { st.call(self.mod.imp_text_uppercase) }
             case "minuscula" { st.call(self.mod.imp_text_lowercase) }
@@ -1576,11 +1675,167 @@ class WasmEmitter {
         }
     }
 
+    fn emit_empty(mut FnState st, int ty_id) → void {
+        let string k ← self.type_kind(ty_id)
+
+        if k ≡ "map" {
+            st.i32_const(self.host_kind_code(self.map_key_kind(ty_id)))
+            st.i32_const(self.host_kind_code(self.map_val_kind(ty_id)))
+            st.call(self.mod.imp_map_new)
+            return
+        }
+
+        if k ≡ "set" {
+            st.i32_const(self.host_kind_code(self.set_elem_kind(ty_id)))
+            st.call(self.mod.imp_set_new)
+            return
+        }
+
+        if k ≡ "array" {
+            st.i32_const(self.host_kind_code(self.array_elem_kind(ty_id)))
+            st.call(self.mod.imp_array_new)
+            return
+        }
+
+        self.set_err("wasm_unsupported_empty", k, «empty is not supported for type kind `§`»(k))
+    }
+
+    fn emit_json_map(mut FnState st, int json_node, int ty_id) → void {
+        let list<int> jks ← hir.kids_or_empty(self.htree, json_node)
+
+        if jks.length() ≺ 2 then return
+
+        let int obj ← jks[1]
+
+        if hir.head_sym(self.htree, obj) ≢ "object" {
+            self.set_err("wasm_unsupported_literal", "json", "map json literal must be an object")
+            return
+        }
+
+        let string kkind ← self.map_key_kind(ty_id)
+        let string vkind ← self.map_val_kind(ty_id)
+        let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+        st.i32_const(self.host_kind_code(kkind))
+        st.i32_const(self.host_kind_code(vkind))
+        st.call(self.mod.imp_map_new)
+        st.local_set(h_loc)
+
+        let list<int> members ← hir.kids_or_empty(self.htree, obj)
+
+        for range 1 ‥ members.length() let i {
+            let list<int> mk ← hir.kids_or_empty(self.htree, members[i])
+
+            if hir.head_sym(self.htree, members[i]) ≢ "member" or mk.length() ≺ 4 then continue
+
+            st.local_get(h_loc)
+            self.emit_text_const(mut st, hir.atom_text(self.htree, mk[2]))
+            st.op(binary.OP_I64_EXTEND_I32_S)
+            self.emit_json_value(mut st, mk[3], vkind)
+
+            if is_i32_handle_kind(vkind) {
+                st.op(binary.OP_I64_EXTEND_I32_S)
+            }
+
+            st.call(self.mod.imp_map_set)
+            st.op(binary.OP_DROP)
+        }
+
+        st.local_get(h_loc)
+    }
+
+    fn emit_json_value(mut FnState st, int vnode, string vkind) → void {
+        let string vtag ← hir.head_sym(self.htree, vnode)
+        let list<int> vks ← hir.kids_or_empty(self.htree, vnode)
+
+        if vtag ≡ "int" and vks.length() ≽ 2 {
+            st.i64_const(hir.parse_int_atom(self.htree, vks[1]))
+            return
+        }
+
+        if vtag ≡ "bool" and vks.length() ≽ 2 {
+            st.i32_const(when hir.parse_bool_atom(self.htree, vks[1]) then 1 else 0)
+            return
+        }
+
+        if vtag ≡ "string" and vks.length() ≽ 2 {
+            self.emit_text_const(mut st, hir.atom_text(self.htree, vks[1]))
+            return
+        }
+
+        if vtag ≡ "float" and vks.length() ≽ 2 {
+            # Best-effort: float atoms are rare in map fixtures; refuse rather than guess bits.
+            self.set_err("wasm_unsupported_literal", "json-float", "float values inside map json literals are not yet supported")
+            return
+        }
+
+        self.set_err("wasm_unsupported_literal", vtag, «unsupported json map value kind: §»(vtag))
+    }
+
+    fn emit_map_method(mut FnState st, int recv, int recv_ty, string mname, list<int> aks) → void {
+        let string kkind ← self.map_key_kind(recv_ty)
+        self.emit_expr(mut st, recv)
+
+        for range 1 ‥ aks.length() let i {
+            let list<int> arg ← hir.kids_or_empty(self.htree, aks[i])
+
+            if arg.length() ≽ 5 {
+                self.emit_expr(mut st, arg[4])
+
+                if is_i32_handle_kind(kkind) {
+                    st.op(binary.OP_I64_EXTEND_I32_S)
+                }
+            }
+        }
+
+        switch mname {
+            case "longitudo", "length" { st.call(self.mod.imp_map_length) }
+            case "inanis", "is_empty" { st.call(self.mod.imp_map_is_empty) }
+            case "continet", "contains" { st.call(self.mod.imp_map_contains) }
+            case "dele", "delete", "remove" { st.call(self.mod.imp_map_delete) }
+            default { self.set_err("wasm_unsupported_map_method", mname, «unsupported map method: §»(mname)) }
+        }
+    }
+
+    fn emit_set_method(mut FnState st, int recv, int recv_ty, string mname, list<int> aks) → void {
+        let string ekind ← self.set_elem_kind(recv_ty)
+        self.emit_expr(mut st, recv)
+
+        for range 1 ‥ aks.length() let i {
+            let list<int> arg ← hir.kids_or_empty(self.htree, aks[i])
+
+            if arg.length() ≽ 5 {
+                self.emit_expr(mut st, arg[4])
+
+                if is_i32_handle_kind(ekind) {
+                    st.op(binary.OP_I64_EXTEND_I32_S)
+                }
+            }
+        }
+
+        switch mname {
+            case "appende", "append", "add", "push" {
+                st.call(self.mod.imp_set_add)
+                st.op(binary.OP_DROP)
+            }
+            case "longitudo", "length" { st.call(self.mod.imp_set_length) }
+            case "inanis", "is_empty" { st.call(self.mod.imp_set_is_empty) }
+            case "continet", "contains" { st.call(self.mod.imp_set_contains) }
+            default { self.set_err("wasm_unsupported_set_method", mname, «unsupported set method: §»(mname)) }
+        }
+    }
+
     fn emit_array(mut FnState st, int arr_node, int ty_id) → void {
+        let string outer ← self.type_kind(ty_id)
+
+        if outer ≡ "set" {
+            self.emit_set_from_array_literal(mut st, arr_node, ty_id)
+            return
+        }
+
         let list<int> ks ← hir.kids_or_empty(self.htree, arr_node)
         let string ekind ← self.array_elem_kind(ty_id)
         let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
-        st.i32_const(1)
+        st.i32_const(self.host_kind_code(ekind))
         st.call(self.mod.imp_array_new)
         st.local_set(h_loc)
 
@@ -1609,10 +1864,61 @@ class WasmEmitter {
         st.local_get(h_loc)
     }
 
+    fn emit_set_from_array_literal(mut FnState st, int arr_node, int ty_id) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, arr_node)
+        let string ekind ← self.set_elem_kind(ty_id)
+        let int a_loc ← st.alloc_local(-1, binary.VAL_I32)
+        st.i32_const(self.host_kind_code(ekind))
+        st.call(self.mod.imp_array_new)
+        st.local_set(a_loc)
+
+        for range 1 ‥ ks.length() let i {
+            let list<int> elk ← hir.kids_or_empty(self.htree, ks[i])
+
+            if elk.length() ≺ 2 then continue
+
+            st.local_get(a_loc)
+            self.emit_expr(mut st, elk[1])
+
+            if is_i32_handle_kind(ekind) {
+                st.op(binary.OP_I64_EXTEND_I32_S)
+            }
+
+            st.call(self.mod.imp_array_push)
+            st.op(binary.OP_DROP)
+        }
+
+        st.local_get(a_loc)
+        st.call(self.mod.imp_set_from_array)
+    }
+
     fn emit_index(mut FnState st, int idx_node, int res_ty) → void {
         let list<int> ks ← hir.kids_or_empty(self.htree, idx_node)
 
         if ks.length() ≺ 3 then return
+
+        let list<int> cks ← hir.kids_or_empty(self.htree, ks[1])
+        let int cty ← when cks.length() ≽ 4 then hir.parse_int_atom(self.htree, cks[3]) else -1
+        let string ckind ← self.type_kind(cty)
+
+        if ckind ≡ "map" {
+            let string kkind ← self.map_key_kind(cty)
+            let string rk ← self.type_kind(res_ty)
+            self.emit_expr(mut st, ks[1])
+            self.emit_expr(mut st, ks[2])
+
+            if is_i32_handle_kind(kkind) {
+                st.op(binary.OP_I64_EXTEND_I32_S)
+            }
+
+            st.call(self.mod.imp_map_get)
+
+            if is_i32_handle_kind(rk) {
+                st.op(binary.OP_I32_WRAP_I64)
+            }
+
+            return
+        }
 
         self.emit_expr(mut st, ks[1])
         self.emit_expr(mut st, ks[2])
@@ -1674,7 +1980,7 @@ fn primitive_kind(string p) → string {
 }
 
 fn is_i32_handle_kind(string k) → bool {
-    return k ≡ "string" or k ≡ "bool" or k ≡ "struct"
+    return k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option"
 }
 
 fn pop_last(list<int> xs) → list<int> {
