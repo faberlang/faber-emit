@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+
++++ faber
+union Color {
+    Red,
+    Blue
+}
+
+main {
+    let int x ← 1
+}

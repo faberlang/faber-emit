@@ -18,9 +18,10 @@ Each workspace member lives at top-level `<target>/` with its own `faber.toml`:
 | `fortran/` | `faber-emit-fortran` | `+++ sexp hir` | Implemented |
 | `haskell/` | `faber-emit-haskell` | `+++ sexp hir` | Implemented |
 | `wgsl/` | `faber-emit-wgsl` | `+++ sexp hir` | Implemented |
+| `wasm/` | `faber-emit-wasm` | `+++ sexp hir` (`.wasm` + JS host) | Implemented |
 
 Wave-1 members (all implemented):
-- **HIR (`+++ sexp hir`):** `odin/`, `cobol/`, `pascal/`, `haskell/`, `fortran/`, `wgsl/`
+- **HIR (`+++ sexp hir`):** `odin/`, `cobol/`, `pascal/`, `haskell/`, `fortran/`, `wgsl/`, `wasm/`
 - **MIR (`+++ sexp hir` + `+++ sexp mir`):** `basic/`, `evm/`
 
 ## Installing

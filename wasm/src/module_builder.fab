@@ -1,0 +1,385 @@
++++ toml
+locale = "en"
+
++++ faber
+# WebAssembly 1.0 module builder: deduplicated function types, import table,
+# static UTF-8 string pool in linear memory, struct metadata, and binary assembly.
+
+import from "./binary"
+
+@ public
+class TypeSig {
+    let list<int> params
+    let list<int> results
+}
+
+@ public
+class ImportEntry {
+    let string mod_name
+    let string field_name
+    let int type_idx
+}
+
+@ public
+class ExportEntry {
+    let string name
+    let int kind
+    let int idx
+}
+
+@ public
+class FuncBody {
+    let int type_idx
+    let list<int> extra_locals
+    let list<int> code
+}
+
+@ public
+class StructMeta {
+    let int def_id
+    let int genus_id
+    let string name
+    let list<string> field_names
+    let list<int> field_types
+    let int ctor_import_idx
+}
+
+@ public
+class WasmModule {
+    mut list<TypeSig> types
+    mut list<ImportEntry> imports
+    mut list<FuncBody> funcs
+    mut list<ExportEntry> exports
+    mut list<int> data_bytes
+    mut list<string> interned_strings
+    mut list<int> interned_offsets
+    mut list<int> interned_lengths
+    mut list<StructMeta> structs
+
+    # Cached import function indices
+    mut int imp_print_text
+    mut int imp_print_i64
+    mut int imp_print_f64
+    mut int imp_print_bool
+    mut int imp_text_from_mem
+    mut int imp_text_from_i64
+    mut int imp_text_from_f64
+    mut int imp_text_from_bool
+    mut int imp_text_concat
+    mut int imp_text_eq
+    mut int imp_text_length
+    mut int imp_text_uppercase
+    mut int imp_text_lowercase
+    mut int imp_text_trim
+    mut int imp_text_contains
+    mut int imp_text_starts_with
+    mut int imp_text_ends_with
+    mut int imp_text_replace
+    mut int imp_array_new
+    mut int imp_array_push
+    mut int imp_array_length
+    mut int imp_array_is_empty
+    mut int imp_array_get
+    mut int imp_array_set
+    mut int imp_array_contains
+    mut int imp_array_reverse
+    mut int imp_array_sort
+    mut int imp_array_sum_i64
+    mut int imp_array_first
+    mut int imp_array_last
+    mut int imp_field_get_i64
+    mut int imp_field_get_f64
+    mut int imp_field_get_i32
+    mut int imp_field_set_i64
+    mut int imp_field_set_f64
+    mut int imp_field_set_i32
+
+    fn add_type(list<int> params, list<int> results) → int {
+        for range 0 ‥ self.types.length() let i {
+            let TypeSig sig ← self.types[i]
+
+            if list_eq(sig.params, params) and list_eq(sig.results, results) then return i
+        }
+
+        let int idx ← self.types.length()
+        self.types.append(TypeSig { params ← params, results ← results })
+        return idx
+    }
+
+    fn add_import(string mod_name, string field_name, list<int> params, list<int> results) → int {
+        let int tidx ← self.add_type(params, results)
+        let int fidx ← self.imports.length()
+        self.imports.append(ImportEntry { mod_name ← mod_name, field_name ← field_name, type_idx ← tidx })
+        return fidx
+    }
+
+    fn register_core_imports() → void {
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        let int f64 ← binary.VAL_F64
+
+        self.imp_print_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_text", [i32], [])
+        self.imp_print_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_i64", [i64], [])
+        self.imp_print_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_f64", [f64], [])
+        self.imp_print_bool ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_bool", [i32], [])
+        self.imp_text_from_mem ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_from_mem", [i32, i32], [i32])
+        self.imp_text_from_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_from_i64", [i64], [i32])
+        self.imp_text_from_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_from_f64", [f64], [i32])
+        self.imp_text_from_bool ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_from_bool", [i32], [i32])
+        self.imp_text_concat ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_concat", [i32, i32], [i32])
+        self.imp_text_eq ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_eq", [i32, i32], [i32])
+        self.imp_text_length ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_length", [i32], [i64])
+        self.imp_text_uppercase ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_uppercase", [i32], [i32])
+        self.imp_text_lowercase ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_lowercase", [i32], [i32])
+        self.imp_text_trim ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_trim", [i32], [i32])
+        self.imp_text_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_contains", [i32, i32], [i32])
+        self.imp_text_starts_with ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_starts_with", [i32, i32], [i32])
+        self.imp_text_ends_with ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_ends_with", [i32, i32], [i32])
+        self.imp_text_replace ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_replace", [i32, i32, i32], [i32])
+        self.imp_array_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_new", [i32], [i32])
+        self.imp_array_push ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_push", [i32, i64], [i32])
+        self.imp_array_length ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_length", [i32], [i64])
+        self.imp_array_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_is_empty", [i32], [i32])
+        self.imp_array_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_get", [i32, i64], [i64])
+        self.imp_array_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_set", [i32, i64, i64], [])
+        self.imp_array_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_contains", [i32, i64], [i32])
+        self.imp_array_reverse ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_reverse", [i32], [i32])
+        self.imp_array_sort ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sort", [i32], [i32])
+        self.imp_array_sum_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sum_i64", [i32], [i64])
+        self.imp_array_first ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_first", [i32], [i64])
+        self.imp_array_last ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_last", [i32], [i64])
+    }
+
+    fn register_aggregate_imports() → void {
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        let int f64 ← binary.VAL_F64
+
+        self.imp_field_get_i64 ← self.add_import("faber_aggregate", "field_i32_to_i64", [i32, i32], [i64])
+        self.imp_field_get_f64 ← self.add_import("faber_aggregate", "field_i32_to_f64", [i32, i32], [f64])
+        self.imp_field_get_i32 ← self.add_import("faber_aggregate", "field_i32_to_i32", [i32, i32], [i32])
+        self.imp_field_set_i64 ← self.add_import("faber_aggregate", "set_field_i32_i64", [i32, i32, i64], [])
+        self.imp_field_set_f64 ← self.add_import("faber_aggregate", "set_field_i32_f64", [i32, i32, f64], [])
+        self.imp_field_set_i32 ← self.add_import("faber_aggregate", "set_field_i32_i32", [i32, i32, i32], [])
+    }
+
+    fn register_struct(int def_id, string name, list<string> field_names, list<int> field_types) → void {
+        let int genus_id ← self.structs.length() + 1
+        mut list<int> params ← [binary.VAL_I32]
+
+        for from field_types let ft {
+            params.append(ft)
+        }
+
+        let string ctor_name ← «struct_§_§»(field_types.length(), genus_id)
+        let int ctor_idx ← self.add_import("faber_aggregate", ctor_name, params, [binary.VAL_I32])
+        self.structs.append(StructMeta {
+            def_id ← def_id,
+            genus_id ← genus_id,
+            name ← name,
+            field_names ← field_names,
+            field_types ← field_types,
+            ctor_import_idx ← ctor_idx
+        })
+    }
+
+    fn find_struct_by_def(int def_id) → int {
+        for range 0 ‥ self.structs.length() let i {
+            if self.structs[i].def_id ≡ def_id then return i
+        }
+
+        return -1
+    }
+
+    fn intern_string(string s) → list<int> {
+        for range 0 ‥ self.interned_strings.length() let i {
+            if self.interned_strings[i] ≡ s then return [self.interned_offsets[i], self.interned_lengths[i]]
+        }
+
+        let int off ← 1024 + self.data_bytes.length()
+        let list<int> raw ← binary.string_utf8_bytes(s)
+        binary.append_bytes(mut self.data_bytes, raw)
+        self.interned_strings.append(s)
+        self.interned_offsets.append(off)
+        self.interned_lengths.append(raw.length())
+        return [off, raw.length()]
+    }
+
+    fn add_func(int type_idx, list<int> extra_locals, list<int> code) → int {
+        let int fidx ← self.imports.length() + self.funcs.length()
+        self.funcs.append(FuncBody { type_idx ← type_idx, extra_locals ← extra_locals, code ← code })
+        return fidx
+    }
+
+    fn add_export(string name, int kind, int idx) → void {
+        self.exports.append(ExportEntry { name ← name, kind ← kind, idx ← idx })
+    }
+
+    fn assemble_wasm() → list<int> {
+        mut list<int> out ← []
+        binary.write_header(mut out)
+
+        # 1. Type section
+        mut list<int> type_sec ← []
+        binary.write_u32(mut type_sec, self.types.length())
+
+        for from self.types let sig {
+            type_sec.append(0x60)
+            binary.write_u32(mut type_sec, sig.params.length())
+            binary.append_bytes(mut type_sec, sig.params)
+            binary.write_u32(mut type_sec, sig.results.length())
+            binary.append_bytes(mut type_sec, sig.results)
+        }
+
+        binary.write_section(mut out, binary.SEC_TYPE, type_sec)
+
+        # 2. Import section
+        if self.imports.length() ≻ 0 {
+            mut list<int> imp_sec ← []
+            binary.write_u32(mut imp_sec, self.imports.length())
+
+            for from self.imports let imp {
+                binary.write_name(mut imp_sec, imp.mod_name)
+                binary.write_name(mut imp_sec, imp.field_name)
+                imp_sec.append(binary.KIND_FUNC)
+                binary.write_u32(mut imp_sec, imp.type_idx)
+            }
+
+            binary.write_section(mut out, binary.SEC_IMPORT, imp_sec)
+        }
+
+        # 3. Function section
+        if self.funcs.length() ≻ 0 {
+            mut list<int> fn_sec ← []
+            binary.write_u32(mut fn_sec, self.funcs.length())
+
+            for from self.funcs let fb {
+                binary.write_u32(mut fn_sec, fb.type_idx)
+            }
+
+            binary.write_section(mut out, binary.SEC_FUNCTION, fn_sec)
+        }
+
+        # 5. Memory section (1 page min = 64 KiB, grows with static data)
+        mut int pages ← 1
+
+        if self.data_bytes.length() + 1024 ≻ 65536 {
+            pages ← ((self.data_bytes.length() + 1024) / 65536) + 1
+        }
+
+        mut list<int> mem_sec ← [0x01, 0x00]
+        binary.write_u32(mut mem_sec, pages)
+        binary.write_section(mut out, binary.SEC_MEMORY, mem_sec)
+
+        # 7. Export section (always export linear memory + functions)
+        mut list<int> exp_sec ← []
+        binary.write_u32(mut exp_sec, self.exports.length() + 1)
+        binary.write_name(mut exp_sec, "memory")
+        exp_sec.append(binary.KIND_MEM)
+        binary.write_u32(mut exp_sec, 0)
+
+        for from self.exports let ex {
+            binary.write_name(mut exp_sec, ex.name)
+            exp_sec.append(ex.kind)
+            binary.write_u32(mut exp_sec, ex.idx)
+        }
+
+        binary.write_section(mut out, binary.SEC_EXPORT, exp_sec)
+
+        # 10. Code section
+        if self.funcs.length() ≻ 0 {
+            mut list<int> code_sec ← []
+            binary.write_u32(mut code_sec, self.funcs.length())
+
+            for from self.funcs let fb {
+                mut list<int> body ← []
+                binary.write_u32(mut body, fb.extra_locals.length())
+
+                for from fb.extra_locals let lt {
+                    binary.write_u32(mut body, 1)
+                    body.append(lt)
+                }
+
+                binary.append_bytes(mut body, fb.code)
+                body.append(binary.OP_END)
+                binary.write_u32(mut code_sec, body.length())
+                binary.append_bytes(mut code_sec, body)
+            }
+
+            binary.write_section(mut out, binary.SEC_CODE, code_sec)
+        }
+
+        # 11. Data section (active segment at offset 1024)
+        if self.data_bytes.length() ≻ 0 {
+            mut list<int> data_sec ← [0x01, 0x00, binary.OP_I32_CONST]
+            binary.write_i32(mut data_sec, 1024)
+            data_sec.append(binary.OP_END)
+            binary.write_u32(mut data_sec, self.data_bytes.length())
+            binary.append_bytes(mut data_sec, self.data_bytes)
+            binary.write_section(mut out, binary.SEC_DATA, data_sec)
+        }
+
+        return out
+    }
+}
+
+fn list_eq(list<int> a, list<int> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for range 0 ‥ a.length() let i {
+        if a[i] ≢ b[i] then return false
+    }
+
+    return true
+}
+
+@ public
+fn new_module() → WasmModule {
+    return WasmModule {
+        types ← [],
+        imports ← [],
+        funcs ← [],
+        exports ← [],
+        data_bytes ← [],
+        interned_strings ← [],
+        interned_offsets ← [],
+        interned_lengths ← [],
+        structs ← [],
+        imp_print_text ← -1,
+        imp_print_i64 ← -1,
+        imp_print_f64 ← -1,
+        imp_print_bool ← -1,
+        imp_text_from_mem ← -1,
+        imp_text_from_i64 ← -1,
+        imp_text_from_f64 ← -1,
+        imp_text_from_bool ← -1,
+        imp_text_concat ← -1,
+        imp_text_eq ← -1,
+        imp_text_length ← -1,
+        imp_text_uppercase ← -1,
+        imp_text_lowercase ← -1,
+        imp_text_trim ← -1,
+        imp_text_contains ← -1,
+        imp_text_starts_with ← -1,
+        imp_text_ends_with ← -1,
+        imp_text_replace ← -1,
+        imp_array_new ← -1,
+        imp_array_push ← -1,
+        imp_array_length ← -1,
+        imp_array_is_empty ← -1,
+        imp_array_get ← -1,
+        imp_array_set ← -1,
+        imp_array_contains ← -1,
+        imp_array_reverse ← -1,
+        imp_array_sort ← -1,
+        imp_array_sum_i64 ← -1,
+        imp_array_first ← -1,
+        imp_array_last ← -1,
+        imp_field_get_i64 ← -1,
+        imp_field_get_f64 ← -1,
+        imp_field_get_i32 ← -1,
+        imp_field_set_i64 ← -1,
+        imp_field_set_f64 ← -1,
+        imp_field_set_i32 ← -1
+    }
+}
