@@ -92,6 +92,7 @@ def test_refusal():
     for name, expected_issue in [
         ("reject_union", "wasm_unsupported_item"),
         ("reject_record_eq", "wasm_unsupported_binop"),
+        ("reject_float_option", "wasm_unsupported_option"),
     ]:
         fab = FIX_DIR / f"{name}.fab"
         hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)

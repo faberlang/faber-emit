@@ -1035,7 +1035,7 @@ class WasmEmitter {
             case "binary" { self.emit_binary(mut st, body, ty_id) }
             case "unary" { self.emit_unary(mut st, body, ty_id) }
             case "call" { self.emit_call(mut st, body) }
-            case "method-call" { self.emit_method_call(mut st, body) }
+            case "method-call" { self.emit_method_call(mut st, body, ty_id) }
             case "format-call" { self.emit_format_call(mut st, body) }
             case "assert" { self.emit_assert(mut st, body) }
             case "non-null" { self.emit_non_null(mut st, body) }
@@ -1075,12 +1075,24 @@ class WasmEmitter {
         let list<int> oks ← hir.kids_or_empty(self.htree, ks[1])
         let int oty ← when oks.length() ≽ 4 then hir.parse_int_atom(self.htree, oks[3]) else -1
         let string ekind ← self.option_elem_kind(oty)
+
+        if ¬self.option_elem_supported(ekind) then return
+
         self.emit_expr(mut st, ks[1])
         st.call(self.mod.imp_option_get)
 
         if is_i32_handle_kind(ekind) {
             st.op(binary.OP_I32_WRAP_I64)
         }
+    }
+
+    fn option_elem_supported(string ekind) → bool {
+        if ekind ≡ "float" {
+            self.set_err("wasm_unsupported_option", "float", "float option is not supported by the i64 option ABI")
+            return false
+        }
+
+        return true
     }
 
     fn emit_panic(mut FnState st, int panic_node) → void {
@@ -1163,6 +1175,8 @@ class WasmEmitter {
 
     fn emit_option_some_literal(mut FnState st, int ty_id, string lkind, list<int> iks) → void {
         let string ekind ← self.option_elem_kind(ty_id)
+
+        if ¬self.option_elem_supported(ekind) then return
 
         if ¬self.emit_option_payload(mut st, lkind, iks) then return
 
@@ -1348,6 +1362,9 @@ class WasmEmitter {
 
     fn emit_option_coalesce(mut FnState st, int left, int right, int left_ty, int res_ty) → void {
         let string ekind ← self.option_elem_kind(left_ty)
+
+        if ¬self.option_elem_supported(ekind) then return
+
         self.emit_expr(mut st, left)
         self.emit_expr(mut st, right)
 
@@ -1514,16 +1531,22 @@ class WasmEmitter {
         }
 
         if tk ≡ "option" and sk ≢ "option" {
+            let string ekind ← self.option_elem_kind(target_ty)
+
+            if ¬self.option_elem_supported(ekind) then return
+
             if is_i32_handle_kind(sk) {
                 st.op(binary.OP_I64_EXTEND_I32_S)
             }
 
-            st.i32_const(self.host_kind_code(self.option_elem_kind(target_ty)))
+            st.i32_const(self.host_kind_code(ekind))
             st.call(self.mod.imp_option_some)
             return
         }
 
         if sk ≡ "option" and tk ≢ "option" {
+            if ¬self.option_elem_supported(tk) then return
+
             st.call(self.mod.imp_option_get)
 
             if is_i32_handle_kind(tk) {
@@ -1566,7 +1589,7 @@ class WasmEmitter {
         st.call(self.fn_decls[fi].wasm_fn_idx)
     }
 
-    fn emit_method_call(mut FnState st, int mc_node) → void {
+    fn emit_method_call(mut FnState st, int mc_node, int res_ty) → void {
         let list<int> ks ← hir.kids_or_empty(self.htree, mc_node)
 
         if ks.length() ≺ 5 then return
@@ -1596,7 +1619,7 @@ class WasmEmitter {
         }
 
         if rkind ≡ "array" {
-            self.emit_array_method(mut st, recv, recv_ty, mname, aks)
+            self.emit_array_method(mut st, recv, recv_ty, mname, aks, res_ty)
             return
         }
 
@@ -1682,7 +1705,7 @@ class WasmEmitter {
         }
     }
 
-    fn emit_array_method(mut FnState st, int recv, int recv_ty, string mname, list<int> aks) → void {
+    fn emit_array_method(mut FnState st, int recv, int recv_ty, string mname, list<int> aks, int res_ty) → void {
         let string ekind ← self.array_elem_kind(recv_ty)
         self.emit_expr(mut st, recv)
 
@@ -1698,12 +1721,13 @@ class WasmEmitter {
             }
         }
 
-        self.emit_array_method_call(mut st, mname, ekind)
+        self.emit_array_method_call(mut st, mname, ekind, res_ty)
     }
 
-    fn emit_array_method_call(mut FnState st, string mname, string ekind) → void {
+    fn emit_array_method_call(mut FnState st, string mname, string ekind, int res_ty) → void {
         let bool narrow ← is_i32_handle_kind(ekind)
         let bool is_f64 ← ekind ≡ "float"
+        let bool wrap_opt ← self.type_kind(res_ty) ≡ "option"
 
         switch mname {
             case "appende", "append", "push" {
@@ -1736,20 +1760,42 @@ class WasmEmitter {
             }
             case "prima", "primus", "first" {
                 if is_f64 {
+                    if wrap_opt {
+                        self.set_err("wasm_unsupported_option", "float", "float option is not supported by the i64 option ABI")
+                        return
+                    }
                     st.call(self.mod.imp_array_first_f64)
                 }
                 else {
                     st.call(self.mod.imp_array_first)
-                    if narrow then st.op(binary.OP_I32_WRAP_I64)
+
+                    if wrap_opt {
+                        st.i32_const(self.host_kind_code(ekind))
+                        st.call(self.mod.imp_option_some)
+                    }
+                    elif narrow {
+                        st.op(binary.OP_I32_WRAP_I64)
+                    }
                 }
             }
             case "ultima", "ultimus", "last" {
                 if is_f64 {
+                    if wrap_opt {
+                        self.set_err("wasm_unsupported_option", "float", "float option is not supported by the i64 option ABI")
+                        return
+                    }
                     st.call(self.mod.imp_array_last_f64)
                 }
                 else {
                     st.call(self.mod.imp_array_last)
-                    if narrow then st.op(binary.OP_I32_WRAP_I64)
+
+                    if wrap_opt {
+                        st.i32_const(self.host_kind_code(ekind))
+                        st.call(self.mod.imp_option_some)
+                    }
+                    elif narrow {
+                        st.op(binary.OP_I32_WRAP_I64)
+                    }
                 }
             }
             case "sectio", "slice" { st.call(self.mod.imp_array_slice) }
@@ -2059,7 +2105,7 @@ class WasmEmitter {
             if arg.length() ≽ 5 {
                 self.emit_expr(mut st, arg[4])
 
-                if is_i32_handle_kind(ekind) {
+                if is_i32_handle_kind(ekind) and mname ≢ "is_subset" and mname ≢ "is_superset" and mname ≢ "subset" and mname ≢ "superset" {
                     st.op(binary.OP_I64_EXTEND_I32_S)
                 }
             }

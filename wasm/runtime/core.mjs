@@ -275,12 +275,13 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null } = {}) {
     },
     __faber_rt_v1_array_reverse(h) {
       const arr = handles.get(h);
-      return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: [...arr.items].reverse() });
+      arr.items.reverse();
+      return h;
     },
     __faber_rt_v1_array_sort(h) {
       const arr = handles.get(h);
-      const sorted = [...arr.items].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-      return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: sorted });
+      arr.items.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      return h;
     },
     __faber_rt_v1_array_sum_i64(h) {
       return handles.get(h).items.reduce((a, b) => a + b, 0n);
