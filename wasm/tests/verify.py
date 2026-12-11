@@ -59,6 +59,7 @@ def test_fixtures_parity():
             "strings_and_lists",
             "short_circuit_and_strings",
             "float_lists",
+            "list_text_slice",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
@@ -178,7 +179,22 @@ console.log("[PASS] browser seams (7/7 under tela & web) + fail-closed unknown i
     print(r.stdout.strip())
 
 
+def test_host_emit_import_contract():
+    """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
+    builder = (WASM_DIR / "src" / "module_builder.fab").read_text()
+    host = (RUNTIME_DIR / "core.mjs").read_text()
+    import re
+
+    admitted = sorted(set(re.findall(r'"(__faber_rt_v1_[A-Za-z0-9_]+)"', builder)))
+    implemented = set(re.findall(r"(__faber_rt_v1_[A-Za-z0-9_]+)\s*\(", host))
+    missing = [s for s in admitted if s not in implemented]
+    assert admitted, "no emit-admitted faber_rt_v1 imports found in module_builder.fab"
+    assert not missing, f"host missing emit-admitted imports: {missing}"
+    print(f"[PASS] host↔emit contract: {len(admitted)} registered __faber_rt_v1_* rows present on core.mjs")
+
+
 if __name__ == "__main__":
+    test_host_emit_import_contract()
     test_capabilities()
     test_fixtures_parity()
     test_refusal()

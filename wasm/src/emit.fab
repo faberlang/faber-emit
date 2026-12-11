@@ -1377,6 +1377,10 @@ class WasmEmitter {
             case "ends_with" { st.call(self.mod.imp_text_ends_with) }
             case "muta" { st.call(self.mod.imp_text_replace) }
             case "replace" { st.call(self.mod.imp_text_replace) }
+            case "sectio" { st.call(self.mod.imp_text_slice) }
+            case "slice" { st.call(self.mod.imp_text_slice) }
+            case "divide" { st.call(self.mod.imp_text_split) }
+            case "split" { st.call(self.mod.imp_text_split) }
             default { self.set_err("wasm_unsupported_string_method", mname, «unsupported string method: §»(mname)) }
         }
     }
@@ -1445,6 +1449,7 @@ class WasmEmitter {
                     if narrow then st.op(binary.OP_I32_WRAP_I64)
                 }
             }
+            case "sectio", "slice" { st.call(self.mod.imp_array_slice) }
             default { self.set_err("wasm_unsupported_array_method", mname, «unsupported list method: §»(mname)) }
         }
     }
