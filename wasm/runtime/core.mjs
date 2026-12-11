@@ -482,9 +482,14 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
   }
 
   function resolveExternalImport(fieldName) {
-    // Explicit policy: bind only when `options.external[name]` is a function
+    // Explicit policy: bind only an own `options.external[name]` function
     // (sibling-alias surface for the JS host); otherwise refuse by identity.
-    const alias = external?.[fieldName];
+    // Own-property check: inherited Object.prototype members (toString, …)
+    // must not satisfy the alias-only policy.
+    const alias =
+      external && Object.prototype.hasOwnProperty.call(external, fieldName)
+        ? external[fieldName]
+        : undefined;
     if (typeof alias === "function") {
       return alias;
     }

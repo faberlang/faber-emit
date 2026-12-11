@@ -79,34 +79,6 @@ function makeDomContentWasm(modName) {
   ]);
 }
 
-/** Module: canvas handle lifetime — canvas handle → context → fill_rect. */
-function makeCanvasLifetimeWasm(modName) {
-  // 0: canvas2d.context (i32)->i32; 1: fill_rect (i32,f64×4)->[]; 2: main
-  const typeSec = sec(1, [
-    3,
-    0x60, 1, 0x7f, 1, 0x7f,
-    0x60, 5, 0x7f, 0x7c, 0x7c, 0x7c, 0x7c, 0,
-    0x60, 0, 0,
-  ]);
-  const impSec = sec(2, [
-    2,
-    ...str(modName), ...str("canvas2d.context"), 0x00, 0,
-    ...str(modName), ...str("canvas2d.fill_rect"), 0x00, 1,
-  ]);
-  const fnSec = sec(3, [1, 2]);
-  const expSec = sec(7, [1, ...str("main"), 0x00, 2]);
-  // Seed a fake canvas seam handle by calling context with handle 0 would fail —
-  // instead import also dom.scope? Simpler: pass i32.const 1 after manually... 
-  // Use a host-preallocated approach: canvas2d.context expects a seam handle.
-  // For this test, treat i32.const 0 as invalid; use audio-style: make context
-  // accept a nullish host path by allocating via a prior scope.
-  // Simpler fixture: only call context with a synthetic handle created by
-  // wrapping provider that ignores input — but wrapper does handles.get(canvasH).
-  // So we need a valid seam handle. Import dom.scope + text empty (handle 0).
-  // Rebuild with 3 imports.
-  return null;
-}
-
 function makeCanvasLifetimeWasmFull(modName) {
   // types: 0 scope (i32)->i32; 1 context (i32)->i32; 2 fill_rect; 3 main
   const typeSec = sec(1, [
@@ -345,6 +317,21 @@ function makeProviders(log) {
   // empty main doesn't call it — import only needs to bind
   assert.equal(typeof exports.main, "function");
   assert.equal(seen, 0);
+
+  // Inherited Object.prototype members must not satisfy alias-only policy.
+  const proto = makeImportWasm("faber_external", "toString", [], [0x7f]);
+  assert.throws(
+    () => instantiateFaber(proto, { external: {} }),
+    /host faber_external refused: toString/,
+  );
+  assert.throws(
+    () => instHost(proto, { external: {} }),
+    /host faber_external refused: toString/,
+  );
+  const own = instantiateFaber(proto, {
+    external: { toString: () => 42 },
+  });
+  assert.equal(typeof own.exports.main, "function");
 }
 
 // --- 8. Nested seams.tela.dom.scope alias form ---
@@ -379,4 +366,3 @@ console.log(
 );
 void here;
 void buildFaberHost;
-void makeCanvasLifetimeWasm;
