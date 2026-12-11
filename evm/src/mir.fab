@@ -23,18 +23,18 @@ const int DEF_BASE_COMPANION = 2147483648
 
 @ public
 fn head_sym(sexp.Tree tree, int id) → string {
-    if id ≺ 0 or not sexp.is_list(tree, id) then return ""
+    if id ≺ 0 or ¬sexp.is_list(tree, id) then return ""
 
     let list<int> ks ← sexp.kids_of(tree, id)
 
-    if ks.length() ≡ 0 or not sexp.is_symbol(tree, ks[0]) then return ""
+    if ks.length() ≡ 0 or ¬sexp.is_symbol(tree, ks[0]) then return ""
 
     return sexp.text(tree, ks[0])
 }
 
 @ public
 fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
-    if parent_id ≺ 0 or not sexp.is_list(tree, parent_id) then return -1
+    if parent_id ≺ 0 or ¬sexp.is_list(tree, parent_id) then return -1
 
     let list<int> ks ← sexp.kids_of(tree, parent_id)
 
@@ -50,7 +50,7 @@ fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
 # Read a named field value from a serde-encoded MIR struct `((k v) (k v) ...)`.
 @ public
 fn field_val(sexp.Tree tree, int struct_id, string name) → int {
-    if struct_id ≺ 0 or not sexp.is_list(tree, struct_id) then return -1
+    if struct_id ≺ 0 or ¬sexp.is_list(tree, struct_id) then return -1
 
     let list<int> pairs ← sexp.kids_of(tree, struct_id)
 
@@ -78,11 +78,11 @@ fn variant_tag(sexp.Tree tree, int id) → string {
 # Inner value of a serde newtype variant `(Variant (newtype inner))`.
 @ public
 fn variant_newtype(sexp.Tree tree, int id) → int {
-    if id ≺ 0 or not sexp.is_list(tree, id) then return -1
+    if id ≺ 0 or ¬sexp.is_list(tree, id) then return -1
 
     let list<int> ks ← sexp.kids_of(tree, id)
 
-    if ks.length() ≺ 2 or not sexp.is_list(tree, ks[1]) then return -1
+    if ks.length() ≺ 2 or ¬sexp.is_list(tree, ks[1]) then return -1
 
     let list<int> inner ← sexp.kids_of(tree, ks[1])
 
@@ -94,11 +94,11 @@ fn variant_newtype(sexp.Tree tree, int id) → int {
 # Struct field list of a serde struct variant `(Variant (struct ((k v) ...)))`.
 @ public
 fn variant_struct(sexp.Tree tree, int id) → int {
-    if id ≺ 0 or not sexp.is_list(tree, id) then return -1
+    if id ≺ 0 or ¬sexp.is_list(tree, id) then return -1
 
     let list<int> ks ← sexp.kids_of(tree, id)
 
-    if ks.length() ≺ 2 or not sexp.is_list(tree, ks[1]) then return -1
+    if ks.length() ≺ 2 or ¬sexp.is_list(tree, ks[1]) then return -1
 
     let list<int> inner ← sexp.kids_of(tree, ks[1])
 
@@ -114,7 +114,7 @@ fn is_nil(sexp.Tree tree, int id) → bool {
 
 @ public
 fn is_true(sexp.Tree tree, int id) → bool {
-    if id ≺ 0 or not sexp.is_symbol(tree, id) then return false
+    if id ≺ 0 or ¬sexp.is_symbol(tree, id) then return false
 
     let string t ← sexp.text(tree, id)
     return t ≡ "#true" or t ≡ "#t"
@@ -251,11 +251,11 @@ fn def_band_base(string band) → int {
 # Decode a canonical HIR `(def <band> <offset>)` node into its raw u32 DefId.
 @ public
 fn decode_def_id(sexp.Tree htree, int node_id) → int {
-    if node_id ≺ 0 or not sexp.is_list(htree, node_id) then return -1
+    if node_id ≺ 0 or ¬sexp.is_list(htree, node_id) then return -1
 
     let list<int> ks ← sexp.kids_of(htree, node_id)
 
-    if ks.length() ≺ 3 or not sexp.is_symbol(htree, ks[0]) or sexp.text(htree, ks[0]) ≢ "def" then return -1
+    if ks.length() ≺ 3 or ¬sexp.is_symbol(htree, ks[0]) or sexp.text(htree, ks[0]) ≢ "def" then return -1
 
     let int base ← def_band_base(sexp.text(htree, ks[1]))
     let int offset ← parse_int_atom(htree, ks[2])
@@ -369,7 +369,7 @@ fn struct_def_id(sexp.Tree htree, list<int> type_nodes, int ty_id) → int {
 # whose family matches `family_a` or `family_b`.
 @ public
 fn has_annotation(sexp.Tree htree, int ann_list_node, string family_a, string family_b) → bool {
-    if ann_list_node ≺ 0 or not sexp.is_list(htree, ann_list_node) then return false
+    if ann_list_node ≺ 0 or ¬sexp.is_list(htree, ann_list_node) then return false
 
     mut bool first ← true
 
@@ -431,7 +431,7 @@ fn annotation_target_is(sexp.Tree htree, int anode, string expected) → bool {
 
         if head_sym(htree, fnode) ≢ "field" then continue
 
-        if not field_matches_target(htree, fnode, expected) then return false
+        if ¬field_matches_target(htree, fnode, expected) then return false
 
         matched ← true
     }
@@ -443,7 +443,7 @@ fn annotation_target_is(sexp.Tree htree, int anode, string expected) → bool {
 # (or Latin `@ pactum { scopus = "evm" }`).
 @ public
 fn has_evm_contract_annotation(sexp.Tree htree, int ann_list_node) → bool {
-    if ann_list_node ≺ 0 or not sexp.is_list(htree, ann_list_node) then return false
+    if ann_list_node ≺ 0 or ¬sexp.is_list(htree, ann_list_node) then return false
 
     mut bool first ← true
 

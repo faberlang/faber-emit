@@ -84,7 +84,7 @@ fn record_write_place(sexp.Tree mtree, int place_node, mut UseCounts uses) → v
 fn visit_place_projections(sexp.Tree mtree, int place_node, mut UseCounts uses) → void {
     let int projs ← mir.field_val(mtree, place_node, "projections")
 
-    if projs ≺ 0 or not sexp.is_list(mtree, projs) then return
+    if projs ≺ 0 or ¬sexp.is_list(mtree, projs) then return
 
     for from sexp.kids_of(mtree, projs) let proj {
         if mir.variant_tag(mtree, proj) ≢ "Index" then continue
@@ -124,7 +124,7 @@ fn visit_operand(sexp.Tree mtree, int op_node, mut UseCounts uses) → void {
 }
 
 fn visit_operand_list(sexp.Tree mtree, int list_node, mut UseCounts uses) → void {
-    if list_node ≺ 0 or not sexp.is_list(mtree, list_node) then return
+    if list_node ≺ 0 or ¬sexp.is_list(mtree, list_node) then return
 
     for from sexp.kids_of(mtree, list_node) let item {
         visit_operand(mtree, item, mut uses)
@@ -162,7 +162,7 @@ fn visit_terminator(sexp.Tree mtree, int term_kind, mut UseCounts uses) → void
     if tag ≡ "Return" {
         let int inner ← mir.variant_newtype(mtree, term_kind)
 
-        if inner ≽ 0 and not mir.is_nil(mtree, inner) then visit_operand(mtree, inner, mut uses)
+        if inner ≽ 0 and ¬mir.is_nil(mtree, inner) then visit_operand(mtree, inner, mut uses)
     }
     elif tag ≡ "Branch" {
         let int st ← mir.variant_struct(mtree, term_kind)
@@ -261,7 +261,7 @@ fn operand_matches(WrapCtx ctx, int op_node, string width_key) → bool {
         let int vid ← mir.parse_int_atom(ctx.mtree, mir.variant_newtype(ctx.mtree, op_node))
         let ValueDef ∪ none vd ← ctx.defs.get("§"(vid))
 
-        if vd is none then return false
+        if vd ⊨ none then return false
 
         let ValueDef def_item ↤ vd
         return value_width_key(ctx, def_item.value_node) ≡ width_key
@@ -271,7 +271,7 @@ fn operand_matches(WrapCtx ctx, int op_node, string width_key) → bool {
         let int tid ← mir.parse_int_atom(ctx.mtree, mir.variant_newtype(ctx.mtree, op_node))
         let int ∪ none ty ← ctx.temp_tys.get("§"(tid))
 
-        if ty is none then return false
+        if ty ⊨ none then return false
 
         let int sem ↤ ty
         return numeric.modular_word_key(ctx.htree, ctx.type_nodes, sem) ≡ width_key
@@ -306,7 +306,7 @@ fn lookup_temp_chain_def(
     seen_temps[tkey] ← true
     let ValueDef ∪ none found ← ctx.temp_defs.get(tkey)
 
-    if found is none then return null
+    if found ⊨ none then return null
 
     let ValueDef def_item ↤ found
 
@@ -375,7 +375,7 @@ fn walk_chain(
 ) → void {
     let ValueDef ∪ none found ← lookup_chain_def(ctx, op_node, mut seen_values, mut seen_temps)
 
-    if found is none then return
+    if found ⊨ none then return
 
     let ValueDef def_item ↤ found
 
@@ -427,7 +427,7 @@ fn scan_stmt_uses(
             value_id ← vid
         }
 
-        if ptid ≽ 0 and temp_defs.get("§"(ptid)) is none {
+        if ptid ≽ 0 and temp_defs.get("§"(ptid)) ⊨ none {
             temp_defs["§"(ptid)] ← ValueDef {
                 block_id ← bid,
                 stmt_index ← idx,
@@ -478,7 +478,7 @@ fn collect_func_slot_maps(
             let int lid ← mir.parse_int_atom(mtree, mir.field_val(mtree, lnode, "id"))
             let string lkey ← "§"(lid)
             local_tys[lkey] ← mir.mir_type_semantic(mtree, mir.field_val(mtree, lnode, "ty"))
-            local_named[lkey] ← not mir.is_nil(mtree, mir.field_val(mtree, lnode, "name"))
+            local_named[lkey] ← ¬mir.is_nil(mtree, mir.field_val(mtree, lnode, "name"))
         }
     }
 
@@ -545,7 +545,7 @@ fn named_wrapping_dest_key(WrapCtx ctx, int place) → string {
 
     let string lkey ← "§"(lid)
 
-    if not (ctx.local_named.get(lkey) coalesce false) then return ""
+    if ¬(ctx.local_named.get(lkey) coalesce false) then return ""
 
     let int lsem ← ctx.local_tys.get(lkey) coalesce (-1)
     return numeric.modular_word_key(ctx.htree, ctx.type_nodes, lsem)
@@ -589,13 +589,13 @@ fn wrapping_store_values(sexp.Tree htree, list<int> type_nodes, sexp.Tree mtree,
     let WrapCtx ctx ← collect_wrap_ctx(htree, type_nodes, mtree, func_node)
     let int blocks_node ← mir.field_val(mtree, func_node, "blocks")
 
-    if blocks_node ≺ 0 or not sexp.is_list(mtree, blocks_node) then return eligible
+    if blocks_node ≺ 0 or ¬sexp.is_list(mtree, blocks_node) then return eligible
 
     for from sexp.kids_of(mtree, blocks_node) let bnode {
         let int bid ← mir.parse_int_atom(mtree, mir.field_val(mtree, bnode, "id"))
         let int stmts_node ← mir.field_val(mtree, bnode, "statements")
 
-        if stmts_node ≺ 0 or not sexp.is_list(mtree, stmts_node) then continue
+        if stmts_node ≺ 0 or ¬sexp.is_list(mtree, stmts_node) then continue
 
         let list<int> stmts ← sexp.kids_of(mtree, stmts_node)
 

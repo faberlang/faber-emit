@@ -123,8 +123,8 @@ fn keccak_f1600(mut list<int> hi, mut list<int> lo) → void {
                 let int i0 ← row + x
                 let int i1 ← row + (x + 1) % 5
                 let int i2 ← row + (x + 2) % 5
-                let int not1_hi ← (¬ b_hi[i1]) ∧ MASK32
-                let int not1_lo ← (¬ b_lo[i1]) ∧ MASK32
+                let int not1_hi ← (∼ b_hi[i1]) ∧ MASK32
+                let int not1_lo ← (∼ b_lo[i1]) ∧ MASK32
                 hi[i0] ← b_hi[i0] ⊻ (not1_hi ∧ b_hi[i2])
                 lo[i0] ← b_lo[i0] ⊻ (not1_lo ∧ b_lo[i2])
             }

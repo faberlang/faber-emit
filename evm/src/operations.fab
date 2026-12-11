@@ -315,17 +315,17 @@ fn emit_binary_bit(mut assemble.Assembly asm, string op, int trap) → bool {
 
 fn emit_binary(mut assemble.Assembly asm, string op, int trap, bool wrapping_store_value) → OpError {
     if op ≡ "Add" {
-        emit_arithmetic(mut asm, 0x01, trap, not wrapping_store_value)
+        emit_arithmetic(mut asm, 0x01, trap, ¬wrapping_store_value)
         return ok_op()
     }
 
     if op ≡ "Sub" {
-        emit_arithmetic(mut asm, 0x03, trap, not wrapping_store_value)
+        emit_arithmetic(mut asm, 0x03, trap, ¬wrapping_store_value)
         return ok_op()
     }
 
     if op ≡ "Mul" {
-        emit_arithmetic(mut asm, 0x02, trap, not wrapping_store_value)
+        emit_arithmetic(mut asm, 0x02, trap, ¬wrapping_store_value)
         return ok_op()
     }
 

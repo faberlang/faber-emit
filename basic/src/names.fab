@@ -37,7 +37,7 @@ class NamePool {
             for range 0 ‥ 10 let digit {
                 let string candidate ← "§§"(letter, digit)
 
-                if not (candidate ∈ self.taken) {
+                if ¬(candidate ∈ self.taken) {
                     self.taken[candidate] ← true
                     return candidate
                 }
@@ -142,7 +142,7 @@ class Namer {
 
         if picked ≡ "" then return self.fail_limit()
 
-        if not known {
+        if ¬known {
             self.dims.append(DimEntry { name = picked, bounds = bounds })
         }
 
@@ -169,7 +169,7 @@ class Namer {
 
         if picked ≡ "" then return self.fail_limit()
 
-        if not known {
+        if ¬known {
             self.dims.append(DimEntry { name = picked, bounds = bounds })
         }
 

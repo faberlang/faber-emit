@@ -207,7 +207,7 @@ class Namer {
         for ∞ {
             let string key ← ascii_lower(candidate)
 
-            if self.taken.get(key) is none {
+            if self.taken.get(key) ⊨ none {
                 self.taken[key] ← true
                 return candidate
             }
@@ -263,7 +263,7 @@ fn pascal_string(string s) → string {
         let int code ← (b ↦ u8) ↦ int
 
         if code ≽ 0x20 and code ≺ 0x7F {
-            if not open {
+            if ¬open {
                 run.append(to_b8(39))
                 open ← true
             }

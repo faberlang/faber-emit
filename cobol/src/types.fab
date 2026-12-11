@@ -236,7 +236,7 @@ fn range_high(int width) → i128 {
 fn decode_width(sexp.Tree tree, int wnode) → WidthInfo {
     if wnode ≺ 0 then return WidthInfo { code ← W_OTHER, marker ← "unknown", is_signed ← true, bits ← 0 }
 
-    if not sexp.is_list(tree, wnode) {
+    if ¬sexp.is_list(tree, wnode) {
         let string sym ← sexp.text(tree, wnode)
         return decode_named_width(sym)
     }
@@ -279,7 +279,7 @@ fn decode_int_named_width(string sym) → WidthInfo ∪ none {
 fn decode_named_width(string sym) → WidthInfo {
     let WidthInfo ∪ none int_w ← decode_int_named_width(sym)
 
-    if int_w not is none {
+    if int_w ⊭ none {
         let WidthInfo w ↤ int_w
         return w
     }
@@ -329,7 +329,7 @@ fn check_int_width_gate(sexp.Tree tree, int artifact_id, list<int> type_nodes) �
                 let WidthInfo w ← decode_width(tree, ks[widx])
                 let GateResult r ← check_single_width(tag, w)
 
-                if not r.ok then return r
+                if ¬r.ok then return r
             }
         }
     }
@@ -342,7 +342,7 @@ fn check_single_width(string tag, WidthInfo w) → GateResult {
         return gate_fail(protocol.ISSUE_NON_NATIVE, w.marker, "the non-native integer width `§` has no carrier on the HirCobol target"(w.marker))
     }
 
-    if w.bits ≻ 64 and (not w.is_signed or tag ≢ "sized-numeric") {
+    if w.bits ≻ 64 and (¬w.is_signed or tag ≢ "sized-numeric") {
         return gate_fail(protocol.ISSUE_WIDE_INT, w.marker, "the wide integer width `§` has no carrier on the HirCobol target"(w.marker))
     }
 
@@ -459,7 +459,7 @@ fn sized_numeric_cell(sexp.Tree tree, list<int> ks, bool has_authored_wide) → 
 
     if w.code ≡ W_D64 then return cell_simple(CELL_DEC)
 
-    if w.code ≽ 65 and not has_authored_wide then return cell_int(w.code, POL_TRAP)
+    if w.code ≽ 65 and ¬has_authored_wide then return cell_int(w.code, POL_TRAP)
 
     return integer_width_cell(w, POL_TRAP)
 }
@@ -552,7 +552,7 @@ fn optional_integer_cell(sexp.Tree tree, list<int> type_nodes, int ty_id, bool h
 
     if payload.is_err() then return payload
 
-    if payload.kind ≡ CELL_INT and payload.policy ≡ POL_TRAP and not payload.is_wide() then return payload
+    if payload.kind ≡ CELL_INT and payload.policy ≡ POL_TRAP and ¬payload.is_wide() then return payload
 
     return cell_err(protocol.ISSUE_NOT_YET, "optional value")
 }

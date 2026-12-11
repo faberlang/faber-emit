@@ -98,7 +98,7 @@ class ScanState {
     mut list<int> callees
 
     fn scan_node(int node_id) → void {
-        if node_id ≺ 0 or not sexp.is_list(self.tree, node_id) then return
+        if node_id ≺ 0 or ¬sexp.is_list(self.tree, node_id) then return
 
         let string tag ← hir.head_sym(self.tree, node_id)
 
@@ -119,7 +119,7 @@ class ScanState {
     }
 
     fn visit_true_div(int ty_id, int left_node, int right_node) → void {
-        if ty_id ≺ 0 or not types.is_single(self.tree, self.type_nodes, ty_id) then return
+        if ty_id ≺ 0 or ¬types.is_single(self.tree, self.type_nodes, ty_id) then return
 
         let int lty ← hir.expr_ty(self.tree, left_node)
         let int rty ← hir.expr_ty(self.tree, right_node)
@@ -162,7 +162,7 @@ class ScanState {
     }
 
     fn note_shared_ty(int ty_id) → void {
-        if not self.has_shared_refs or ty_id ≺ 0 then return
+        if ¬self.has_shared_refs or ty_id ≺ 0 then return
 
         let types.Ty cls ← types.classify(self.tree, self.type_nodes, self.named, ty_id)
 
@@ -202,7 +202,7 @@ class ScanState {
                 }
             }
             case "conversion" {
-                if ks.length() ≽ 7 and not hir.is_nil(self.tree, ks[6]) {
+                if ks.length() ≽ 7 and ¬hir.is_nil(self.tree, ks[6]) {
                     self.visit_implicit_conv(ks[2])
                 }
             }
@@ -225,7 +225,7 @@ fn propagate_entry_fx(
     for from callees let callee_id {
         let string ckey ← "§"(callee_id)
 
-        if fx_map.get(ckey) not is none {
+        if fx_map.get(ckey) ⊭ none {
             let FnEffects cfx ← fx_map[ckey]
             io ← io or cfx.io
             halts ← halts or cfx.halts
@@ -283,7 +283,7 @@ fn analyze(
             }
         }
 
-        if not changed then break
+        if ¬changed then break
     }
 
     return fx_map

@@ -108,7 +108,7 @@ main {
 
     let list<int> hroot_kids ← sexp.kids_of(htree, htree.root)
 
-    if hroot_kids.length() ≺ 2 or not sexp.is_symbol(htree, hroot_kids[0]) or sexp.text(htree, hroot_kids[0]) ≢ "artifact" {
+    if hroot_kids.length() ≺ 2 or ¬sexp.is_symbol(htree, hroot_kids[0]) or sexp.text(htree, hroot_kids[0]) ≢ "artifact" {
         protocol.write_refusal("refusal", "schema", "basic_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
         process.exit_process(65)
     }
@@ -146,7 +146,7 @@ main {
 
     let list<int> mroot_kids ← sexp.kids_of(mtree, mtree.root)
 
-    if mroot_kids.length() ≺ 2 or not sexp.is_symbol(mtree, mroot_kids[0]) or sexp.text(mtree, mroot_kids[0]) ≢ "mir" {
+    if mroot_kids.length() ≺ 2 or ¬sexp.is_symbol(mtree, mroot_kids[0]) or sexp.text(mtree, mroot_kids[0]) ≢ "mir" {
         protocol.write_refusal("refusal", "schema", "basic_schema_error", "mir", "expected top-level (mir ...) document")
         process.exit_process(65)
     }

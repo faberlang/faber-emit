@@ -112,12 +112,12 @@ fn validate_func_header(sexp.Tree htree, list<int> type_nodes, sexp.Tree mtree, 
     let int fid ← mir.parse_int_atom(mtree, mir.field_val(mtree, func_node, "id"))
     let int shader ← mir.field_val(mtree, func_node, "shader_stage")
 
-    if shader ≽ 0 and not mir.is_nil(mtree, shader) then return "unsupported_function:MirFunctionId(§)"(fid)
+    if shader ≽ 0 and ¬mir.is_nil(mtree, shader) then return "unsupported_function:MirFunctionId(§)"(fid)
 
     let bool is_async ← mir.is_true(mtree, mir.field_val(mtree, func_node, "is_async"))
     let bool is_gen ← mir.is_true(mtree, mir.field_val(mtree, func_node, "is_generator"))
     let int err_ty ← mir.field_val(mtree, func_node, "error_ty")
-    let bool has_err_ty ← err_ty ≽ 0 and not mir.is_nil(mtree, err_ty)
+    let bool has_err_ty ← err_ty ≽ 0 and ¬mir.is_nil(mtree, err_ty)
 
     if is_async or is_gen or has_err_ty then return "unsupported_function_not_yet:MirFunctionId(§)"(fid)
 
@@ -177,9 +177,9 @@ fn alloc_one_local(
     if lsc.kind ≡ numeric.SCALAR_ERR then return "§:§"(lsc.err_issue, lsc.err_shape)
 
     let bool is_param ← param_locals.get(lkey) coalesce false
-    let bool has_name ← not mir.is_nil(mtree, mir.field_val(mtree, lnode, "name"))
+    let bool has_name ← ¬mir.is_nil(mtree, mir.field_val(mtree, lnode, "name"))
 
-    if not has_name and not is_param and lsc.kind ≡ numeric.SCALAR_INT {
+    if ¬has_name and ¬is_param and lsc.kind ≡ numeric.SCALAR_INT {
         return "unsupported_anonymous_local_not_yet:MirLocalId(§)"(lid)
     }
 
@@ -205,7 +205,7 @@ fn alloc_locals(
     let map<string, bool> param_locals ← collect_param_locals(mtree, func_node)
     let int locals_node ← mir.field_val(mtree, func_node, "locals")
 
-    if locals_node ≺ 0 or not sexp.is_list(mtree, locals_node) then return ""
+    if locals_node ≺ 0 or ¬sexp.is_list(mtree, locals_node) then return ""
 
     for from sexp.kids_of(mtree, locals_node) let lnode {
         let string err ← alloc_one_local(htree, type_nodes, mtree, lnode, receiver_local, param_locals, mut next_offset, mut locals, mut cells)
@@ -226,7 +226,7 @@ fn alloc_temps(
 ) → string {
     let int temps_node ← mir.field_val(mtree, func_node, "temps")
 
-    if temps_node ≺ 0 or not sexp.is_list(mtree, temps_node) then return ""
+    if temps_node ≺ 0 or ¬sexp.is_list(mtree, temps_node) then return ""
 
     for from sexp.kids_of(mtree, temps_node) let tnode {
         let int tid ← mir.parse_int_atom(mtree, mir.field_val(mtree, tnode, "id"))
@@ -253,7 +253,7 @@ fn alloc_block_values(
 ) → string {
     let int stmts_node ← mir.field_val(mtree, bnode, "statements")
 
-    if stmts_node ≺ 0 or not sexp.is_list(mtree, stmts_node) then return ""
+    if stmts_node ≺ 0 or ¬sexp.is_list(mtree, stmts_node) then return ""
 
     for from sexp.kids_of(mtree, stmts_node) let snode {
         let int kind ← mir.field_val(mtree, snode, "kind")
@@ -370,7 +370,7 @@ fn resolve_callee(
         let int src ← mir.parse_int_atom(mtree, mir.field_val(mtree, st, "source"))
         let int ∪ none found ← func_by_source.get("§"(src))
 
-        if found is none {
+        if found ⊨ none {
             return CalleeResolution { func_id ← -1, err_issue ← "missing_callee", err_shape ← "Definition(§)"(src) }
         }
 
@@ -400,7 +400,7 @@ fn visit_block_calls(
 ) → string {
     let int stmts_node ← mir.field_val(mtree, bnode, "statements")
 
-    if stmts_node ≺ 0 or not sexp.is_list(mtree, stmts_node) then return ""
+    if stmts_node ≺ 0 or ¬sexp.is_list(mtree, stmts_node) then return ""
 
     for from sexp.kids_of(mtree, stmts_node) let snode {
         let int kind ← mir.field_val(mtree, snode, "kind")
@@ -440,7 +440,7 @@ fn visit_reachable(
 
     let int ∪ none fnode_opt ← func_by_id.get(fkey)
 
-    if fnode_opt is none then return "missing_function:MirFunctionId(§)"(fid)
+    if fnode_opt ⊨ none then return "missing_function:MirFunctionId(§)"(fid)
 
     let int fnode ↤ fnode_opt
     active[fkey] ← true

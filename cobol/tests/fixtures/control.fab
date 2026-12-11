@@ -51,7 +51,7 @@ main {
     mut int k ← 10
 
     for exclusive 12 {
-        if not (grade(k * 8) ≻ 0 and k ≺ 20) { break }
+        if ¬(grade(k * 8) ≻ 0 and k ≺ 20) { break }
 
         k ← k + 1
     }

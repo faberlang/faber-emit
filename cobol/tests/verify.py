@@ -248,7 +248,7 @@ INLINE_EXECUTABLES = [
         (
             "+++ toml\nlocale = \"en\"\n+++ faber\n"
             "fn bump(int ∪ none x) → int ∪ none {\n"
-            "    if x is none { return null }\n"
+            "    if x ⊨ none { return null }\n"
             "    return (x coalesce 0) + 10\n"
             "}\n"
             "main {\n"
@@ -260,8 +260,8 @@ INLINE_EXECUTABLES = [
             "    print b coalesce 99\n"
             "    print bump(a)\n"
             "    print bump(b)\n"
-            "    print a not is none\n"
-            "    print b is none\n"
+            "    print a ⊭ none\n"
+            "    print b ⊨ none\n"
             "    let int ∪ none hi ← reduce via max from 3 … 7\n"
             "    let int ∪ none lo ← reduce via min from 3 … 7\n"
             "    let int ∪ none empty_hi ← reduce via max exclusive 0\n"
@@ -409,7 +409,7 @@ def main() -> int:
         assert caps["target"] == "cobol"
         assert caps["output_extension"] == "cob"
         assert caps["input_tiers"] == ["hir"]
-        assert caps["schema_versions"] == {"hir": 154}
+        assert caps["schema_versions"] == {"hir": 158}
         env = dict(os.environ)
         env["PATH"] = f"{out_dir}{os.pathsep}{env.get('PATH', '')}"
         tgt = subprocess.run([FABER, "targets"], capture_output=True, text=True, env=env)

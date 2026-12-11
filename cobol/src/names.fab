@@ -121,7 +121,7 @@ fn trim_trailing_dashes(string s) → string {
 fn mint(mut map<string, bool> used, string prefix, string raw, bool is_func) → string ∪ none {
     let string ∪ none body_opt ← sanitize_body(raw)
 
-    if body_opt is none then return null
+    if body_opt ⊨ none then return null
 
     let string body ↤ body_opt
     let int limit ← when is_func then MAX_ENCODED_FUNCTION else MAX_WORD
@@ -131,7 +131,7 @@ fn mint(mut map<string, bool> used, string prefix, string raw, bool is_func) →
     mut int n ← 2
 
     for ∞ {
-        if used.get(candidate) is none then break
+        if used.get(candidate) ⊨ none then break
 
         let string suffix ← "-§"(n)
         let int scost ← text_cost(suffix, is_func)

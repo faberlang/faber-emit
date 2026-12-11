@@ -69,7 +69,7 @@ INLINE_EXECUTABLES = [
             "enum Color { Red, Green, Blue }\n"
             "class Point { let int x\n let int y }\n"
             "fn bump(int ∪ none x) → int ∪ none {\n"
-            "    if x is none { return null }\n"
+            "    if x ⊨ none { return null }\n"
             "    let int v ← x coalesce 0\n"
             "    return v + 10\n"
             "}\n"
@@ -99,14 +99,14 @@ INLINE_EXECUTABLES = [
             "    let Color ∪ none c1 ← Color.Green\n"
             "    let Color ∪ none c2 ← null\n"
             "    print c1 ≡ c2\n"
-            "    print c1 not is none\n"
+            "    print c1 ⊭ none\n"
             "    let Color c3 ← c1 coalesce Color.Blue\n"
             "    print c3 ≡ Color.Green\n"
             "    let Point ∪ none p1 ← Point { x ← 3, y ← 4 }\n"
             "    let Point ∪ none p2 ← null\n"
             "    let Point q ← p1 coalesce Point { x ← 0, y ← 0 }\n"
             "    print q.x, q.y\n"
-            "    print p2 is none\n"
+            "    print p2 ⊨ none\n"
             "}\n"
         ),
     ),
@@ -464,7 +464,7 @@ def main() -> int:
         assert caps["target"] == "pascal"
         assert caps["output_extension"] == "pas"
         assert caps["input_tiers"] == ["hir"]
-        assert caps["schema_versions"] == {"hir": 157}
+        assert caps["schema_versions"] == {"hir": 158}
         env = dict(os.environ)
         env["PATH"] = f"{out_dir}{os.pathsep}{env.get('PATH', '')}"
         tgt = subprocess.run([FABER, "targets"], capture_output=True, text=True, env=env)

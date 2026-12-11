@@ -856,7 +856,7 @@ fn helper_text(map<string, bool> used) → string {
     for range 0 ‥ order.length() let idx {
         let string key ← "§"(order[idx])
 
-        if used.get(key) not is none {
+        if used.get(key) ⊭ none {
             out.append(texts[idx])
         }
     }
