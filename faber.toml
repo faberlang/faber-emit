@@ -5,4 +5,7 @@ members = [
     "evm",
     "cobol",
     "pascal",
+    "fortran",
+    "haskell",
+    "wgsl",
 ]
