@@ -262,6 +262,21 @@ main {
     trapped = run("racket", program, status=70)
     assert trapped.stdout == "1.234e1\n65504.0\n", trapped
     assert "inf does not fit in `f16` (declaration of `over`)" in trapped.stderr
+    signed, _ = capture("signed", r'''import from "norma:console"
+main {
+    console.out ⇇ "§\n"(-3.5)
+}
+''')
+    assert execute(signed, 0) == "-3.5\n"
+    for name, declaration in [("list", "list<int> xs ← [3]"), ("tensor", "ti32[1] xs ← ti32[1] {}")]:
+        bad, _ = capture("bounds" + name, f"""fn index() → int {{ return 9 }}
+main {{
+    mut {declaration}
+    xs[index()] ← 4
+}}
+""")
+        program.write_text(bad)
+        assert "index out of bounds" in run("racket", program, status=70).stderr
     if os.environ.get("TEST_SINGLE_MIR"):
         single = run(FABER, "emit", "--target", "rktprobe", "-", data=cli, env=env)
         execute(single.stdout, 2)

@@ -170,8 +170,8 @@ fn collection_expr(string tag, list<string> parts) → string ⇥ string {
     if tag ≡ "Reverse" then return "(reverse (items §))"(x)
     if tag ≡ "TensorCreate" then return "(make-vector (apply * (items §)) §)"(parts[2], parts[1])
     if tag ≡ "TensorShape" then return "(list (vector-length §))"(x)
-    if tag ≡ "TensorSet" then return "(vector-set! § (car (items §)) §)"(x, parts[1], parts[2])
-    if tag ≡ "TensorGet" then return "(vector-ref § (car (items §)))"(x, parts[1])
+    if tag ≡ "TensorSet" then return "(put § (items §) §)"(x, parts[1], parts[2])
+    if tag ≡ "TensorGet" then return "(fetch § (car (items §)))"(x, parts[1])
     if tag ≡ "Length" then return "(size-of §)"(x)
     if tag ≡ "Sum" then return "(apply + (items §))"(x)
     if tag ≡ "IsEmpty" then return "(zero? (size-of §))"(x)
@@ -267,7 +267,7 @@ class Unit {
         if ty ≡ "Bool" and ["#true", "#false"].contains(raw) then return raw
         if ty ≡ "Float" {
             let _ bits ← number_text(self.r.atom(self.r.payload(inner), 1))
-            return "(floating-point-bytes->real (integer->integer-bytes § 8 #f #t) #t)"(bits)
+            return "(floating-point-bytes->real (integer->integer-bytes § 8 #f))"(bits)
         }
         if ty ≡ "String" {
             let int index ↤ raw ⊥ (-1)
