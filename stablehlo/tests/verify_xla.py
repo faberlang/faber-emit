@@ -3,6 +3,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from verify import prepare_air
+
 import jax
 from jax.extend import backend
 import numpy as np
@@ -11,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def emit(plugin, name):
-    air = subprocess.check_output(["faber", "emit", "-t", "air", ROOT / "tests" / f"{name}.fab"])
+    air = prepare_air(plugin.parent, ROOT / "tests" / f"{name}.fab")
     return subprocess.check_output([plugin, "emit", "-"], input=air).decode()
 
 
@@ -54,7 +56,7 @@ def verify(plugin):
     check(model, "columns", [x, indices], x[:, indices])
     # Faber requires an unsigned gather axis. Exercise signed spellings on
     # direct plugin input and check the normalized dimension with XLA.
-    air = subprocess.check_output(["faber", "emit", "-t", "air", ROOT / "tests/numerics.fab"])
+    air = prepare_air(plugin.parent, ROOT / "tests/numerics.fab")
     marker = b"indexed-gather v0 v1 (axis 1)"
     assert air.count(marker) == 1
     for axis in (b"-1", b"+1"):
@@ -72,6 +74,16 @@ def verify(plugin):
     check(control, "bounded", [np.float32(2), np.float32(6)], 4)
     check(control, "bounded", [np.float32(6), np.float32(2)], 2)
     check(control, "scale", [x, np.float32(-2)], -2*x)
+
+    rotary = subprocess.check_output([plugin, "emit", ROOT / "tests/rotary.air"]).decode()
+    vector = x.reshape(2, 1, 6)
+    theta = np.array([[0.0, 1.5], [3.0, -0.75]], dtype=np.float32)
+    table = np.stack([np.zeros_like(theta), np.cos(theta), np.sin(theta)], axis=-1)
+    pairs = vector[:, 0, :4].reshape(2, 2, 2)
+    rotated = (pairs[..., 0] + 1j * pairs[..., 1]) * np.exp(1j * theta)
+    reference = vector.copy()
+    reference[:, 0, :4] = np.stack([rotated.real, rotated.imag], axis=-1).reshape(2, 4)
+    check(rotary, "rotate", [vector, table], reference)
 
     indexed = emit(plugin, "indexed")
     values = np.array([2, -1, 4, 3, -6, 2], dtype=np.float32)
