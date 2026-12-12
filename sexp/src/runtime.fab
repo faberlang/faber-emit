@@ -60,7 +60,7 @@ fn prelude() → string {
     lines.append(«        [(regexp-match? #px"^[.][0-9]+$" spec)»)
     lines.append("         (define digits (string->number (substring spec 1)))")
     lines.append("         (define scale (expt 10 digits))")
-    lines.append("         (~r (/ (round (* scale (/ n 100000000))) scale) #:precision digits)]")
+    lines.append("         (~r (/ (round (* scale (/ n 100000000))) scale) #:precision (if (zero? digits) 0 (list '= digits)))]")
     lines.append("        [else")
     lines.append(«         (define m (regexp-match #px"^(?:[.]([0-9]+))?e$" spec))»)
     lines.append(«         (unless m (abort "unsupported numeric format"))»)

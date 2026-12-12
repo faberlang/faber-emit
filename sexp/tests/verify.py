@@ -295,6 +295,21 @@ main {
 }
 ''')
     assert execute(conversions, 0) == "7,none\n0.12345678\n[0]\n"
+    # Differential check against the Faber host engine. The decimal grammar
+    # specifies round-to-even division at max(lhs scale, rhs scale).
+    division, _ = capture("scales", r'''import from "norma:console"
+main {
+    let d64 one ← 1.0
+    let d64 three ← 3.0
+    let d64 stored ← one / three * three
+    console.out ⇇ "§\n"(stored)
+    console.out ⇇ "§\n"(one / three * three)
+    console.out ⇇ "§\n"((one / three) ¶ ".12")
+}
+''')
+    reference = run(FABER, "run", root / "scales").stdout
+    assert reference == "0.99999999\n0.99999999\n0.333333330000\n", reference
+    assert execute(division, 0) == reference
     numeric, _ = capture("division", r'''import from "norma:console"
 main {
     let d64 one ← 1.0
