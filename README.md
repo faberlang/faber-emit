@@ -2,7 +2,7 @@
 
 Official pure-Faber external emitter plugins (`faber-emit-<target>`) for the [Faber](https://github.com/faberlang/faber) compiler.
 
-Each top-level `<target>/` directory is a standalone pure-Faber package that consumes versioned `+++ sexp hir` or `+++ sexp mir` documents via `norma:sexp` and `norma:emitter` — zero Rust crates, instant iteration via `fsh`, and native compilation via `faber build --target clif`.
+Each top-level `<target>/` directory is a standalone pure-Faber package that consumes versioned `+++ sexp hir`, `+++ sexp mir`, or `+++ sexp air` documents via `norma:sexp` and `norma:emitter` — zero Rust crates, instant iteration via `fsh`, and native compilation via `faber build --target clif`.
 
 ## Layout
 
@@ -19,6 +19,7 @@ Each workspace member lives at top-level `<target>/` with its own `faber.toml`:
 | `haskell/` | `faber-emit-haskell` | `+++ sexp hir` | Implemented |
 | `wgsl/` | `faber-emit-wgsl` | `+++ sexp hir` | Implemented |
 | `wasm/` | `faber-emit-wasm` | `+++ sexp hir` (`.wasm` + JS host) | Implemented |
+| [`stablehlo/`](stablehlo/) | `faber-emit-stablehlo` | `+++ sexp air` | Preview, emit only |
 
 Wave-1 members (all implemented):
 - **HIR (`+++ sexp hir`):** `odin/`, `cobol/`, `pascal/`, `haskell/`, `fortran/`, `wgsl/`, `wasm/`

@@ -1,0 +1,659 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:sexp"
+
+import from "./protocol"
+
+# The plugin receives a section bundle on stdin or a saved AIR document.
+fn air_marker(string line) → bool ⇥ string {
+    if line ≡ "+++ sexp air" then return true
+    let _ prefix ← "+++ sexp air sha256:"
+    if ¬ line.starts_with("+++ sexp air") then return false
+    if ¬ line.starts_with(prefix) or line.length() ≢ prefix.length() + 64 then throw "invalid AIR marker"
+    for from line[prefix.length() ‥ line.length()] let ch {
+        if ¬ "0123456789abcdef".contains(ch ↦ string) then throw "invalid AIR digest"
+    }
+    return true
+}
+
+fn air_section(string document) → string ⇥ string {
+    mut bool seen ← false
+    mut bool active ← false
+    mut list<string> lines ← []
+    for from document.replace("\r\n", "\n").split("\n") let line {
+        if line.starts_with("+++") {
+            active ← air_marker(line)
+            if active and seen then throw "duplicate AIR section"
+            if active then seen ← true
+        }
+        elif active {
+            lines.append(line)
+        }
+    }
+    if ¬ seen then throw "missing AIR section"
+    return lines.join("\n")
+}
+
+class Reader {
+    let sexp.Tree tree
+
+    fn kids(int id) → list<int> {
+        return sexp.kids_of(self.tree, id)
+    }
+
+    fn child(int id, int pos) → int ⇥ string {
+        let _ items ← self.kids(id)
+        if pos ≽ items.length() then throw "incomplete AIR form"
+        return items[pos]
+    }
+
+    fn atom(int id, int pos) → string ⇥ string {
+        let _ item ← self.child(id, pos)
+        if sexp.is_list(self.tree, item) then throw "expected AIR atom"
+        return sexp.text(self.tree, item)
+    }
+
+    fn field(int id, string key) → int ⇥ string {
+        mut int found ← -1
+        for from self.kids(id) let item {
+            if sexp.count(self.tree, item) ≻ 0 and self.atom(item, 0) ≡ key {
+                if found ≽ 0 then throw "duplicate AIR field " + key
+                found ← item
+            }
+        }
+        if found ≺ 0 then throw "missing AIR field " + key
+        return found
+    }
+
+    fn prop(int id, string key) → string ⇥ string {
+        return self.atom(self.field(id, key), 1)
+    }
+}
+
+fn element_type(string name) → string ⇥ string {
+    if name ≡ "bool" then return "i1"
+    for from ["i8", "i16", "i32", "i64", "f16", "bf16", "f32", "f64", "u8", "u16", "u32", "u64"] let kind {
+        if name ≡ kind then return when name.starts_with("u") then "ui" + name[1 ‥ name.length()] else name
+    }
+    throw "unsupported AIR element " + name
+}
+
+fn tensor_type(list<string> dims, string elem) → string {
+    if dims.length() ≡ 0 then return "tensor<§>"(elem)
+    return "tensor<§x§>"(dims.join("x"), elem)
+}
+
+fn read_type(Reader reader, int id, map<string, string> types) → string ⇥ string {
+    let _ tag ← reader.atom(id, 0)
+    mut list<string> parts ← []
+    if tag ≡ "tuple" {
+        for range 1 ‥ sexp.count(reader.tree, id) let i {
+            let _ key ← reader.atom(id, i)
+            if ¬ types.has(key) then throw "unknown tuple member"
+            parts.append(types[key])
+        }
+        return "tuple<§>"(parts.join(", "))
+    }
+    if tag ≡ "tensor" {
+        for from reader.kids(reader.child(id, 2)) let dim {
+            let string size_text ← sexp.text(reader.tree, dim)
+            let int extent ↤ size_text ⊥ (-1)
+            if extent ≺ 0 then throw "invalid tensor extent"
+            parts.append("§"(extent))
+        }
+        return tensor_type(parts, element_type(reader.atom(id, 1)))
+    }
+    return tensor_type(parts, element_type(tag))
+}
+
+# Quoted MLIR symbols escape UTF-8 one byte at a time.
+fn symbol_text(string name) → string {
+    let string[16] digits ← "0123456789ABCDEF"
+    mut list<string> pieces ← []
+    for from name let ch {
+        if ch ≽ ' ' and ch ≼ '~' and ch ≢ '"' and ch ≢ '\\' {
+            pieces.append(ch ↦ string)
+        }
+        else {
+            let list<b8> octets ↤ ch ↦ string
+            for from octets let octet {
+                let int v ↤ octet ↦ u8
+                pieces.append("\\§§"(digits[v / 16], digits[v % 16]))
+            }
+        }
+    }
+    return pieces.join("")
+}
+
+fn translate(sexp.Tree tree) → string ⇥ string {
+    let Reader reader ← _ { tree ← tree }
+    let int root ← tree.root
+    if reader.atom(root, 0) ≢ "air" or reader.prop(root, "schema") ≢ "1" then throw "expected AIR schema 1"
+    mut map<string, string> types ← empty
+    let _ entries ← reader.kids(reader.field(root, "types"))
+    for from entries[1 ‥ entries.length()] let entry {
+        let _ key ← reader.atom(entry, 0)
+        if types.has(key) then throw "duplicate AIR type"
+        let string ty ← read_type(reader, reader.child(entry, 1), types)
+        types[key] ← ty
+    }
+    mut list<string> lines ← [«module @"main" {»]
+    let _ functions ← reader.kids(reader.field(root, "functions"))
+    if functions.length() ≺ 2 then throw "no AIR functions"
+    mut map<string, string> symbols ← empty
+    mut set<string> used ← empty
+    for from functions[1 ‥ functions.length()] let item {
+        let _ name ← reader.prop(item, "name")
+        let _ key ← reader.prop(reader.field(item, "source"), "def")
+        if symbols.has(key) or used.has(name) then throw "duplicate function"
+        used.add(name)
+        symbols[key] ← symbol_text(name)
+    }
+    for from functions[1 ‥ functions.length()] let item {
+        mut Writer writer ← _ { reader ← reader, types ← types, symbols ← symbols }
+        lines.append(writer.render(item))
+    }
+    lines.append("}\n")
+    return lines.join("\n")
+}
+
+fn check_attribute(string op, string key) → void ⇥ string {
+    if op ≡ "indexed-gather" and key ≡ "axis" then return
+    if op ≡ "rms-norm" and (key ≡ "axis" or key ≡ "epsilon-bits") then return
+    throw "unsupported attribute for " + op
+}
+
+class Writer {
+    let Reader reader
+    let map<string, string> symbols
+    let map<string, string> types
+    mut map<string, string> names = empty
+    mut map<string, string> kinds = empty
+    mut list<string> lines = []
+    mut int serial = 0
+
+    fn ty(int id, string key) → string ⇥ string {
+        let _ token ← self.reader.prop(id, key)
+        if ¬ self.types.has(token) then throw "unknown AIR type"
+        return self.types[token]
+    }
+
+    fn put(string expr) → string {
+        let string label ← "%v§"(self.serial)
+        self.serial ↑
+        self.lines.append("    § = §"(label, expr))
+        return label
+    }
+
+    fn render(int item) → string ⇥ string {
+        let _ r ← self.reader
+        let _ name ← symbol_text(r.prop(item, "name"))
+        let _ ret ← self.ty(item, "ret")
+        mut list<string> args ← []
+        let _ params ← r.kids(r.field(item, "params"))
+        for from params[1 ‥ params.length()] let param {
+            if r.prop(param, "mode") ≢ "owned" then throw "unsupported parameter mode"
+            let _ key ← r.atom(param, 1)
+            if self.names.has(key) then throw "duplicate parameter"
+            let _ kind ← self.ty(param, "ty")
+            let _ label ← "%v§"(self.serial)
+            self.serial ↑
+            args.append("§: §"(label, kind))
+            self.names[key] ← label
+            self.kinds[key] ← kind
+        }
+        self.lines.append(«  func.func public @"§"(§) -> § {»(name, args.join(", "), ret))
+        let _ block_id ← r.child(r.field(item, "body"), 1)
+        let _ result_name ← self.block_result(block_id, ret)
+        self.lines.append("    return § : §"(result_name, ret))
+        self.lines.append("  }")
+        return self.lines.join("\n")
+    }
+
+    fn block_result(int block_id, string ret) → string ⇥ string {
+        let _ r ← self.reader
+        if r.atom(block_id, 0) ≢ "block" then throw "expected AIR block"
+        let _ body ← r.kids(block_id)
+        for from body[1 ‥ body.length()] let stmt {
+            let _ tag ← r.atom(stmt, 0)
+            if tag ≡ "bind" {
+                let _ key ← r.atom(stmt, 1)
+                if self.names.has(key) then throw "duplicate binding"
+                let _ kind ← self.ty(stmt, "ty")
+                let _ expr ← r.child(stmt, sexp.count(r.tree, stmt) - 1)
+                let _ label ← self.lower(expr, kind)
+                self.names[key] ← label
+                self.kinds[key] ← kind
+            }
+            elif tag ≢ "span" and tag ≢ "result" then throw "unsupported statement " + tag
+        }
+        let _ result_id ← r.prop(block_id, "result")
+        if ¬ self.names.has(result_id) or self.kinds[result_id] ≢ ret then throw "invalid block result"
+        return self.names[result_id]
+    }
+
+    # Render each region with its own bindings. The result gets the next
+    # SSA number after both regions, just like a nested block expression.
+    fn region(int id, string ty) → string ⇥ string {
+        mut Writer nested ← _ { reader ← self.reader, types ← self.types, symbols ← self.symbols, serial ← self.serial }
+        for from self.names.keys() let key {
+            nested.names[key] ← self.names[key]
+            nested.kinds[key] ← self.kinds[key]
+        }
+        let _ label ← nested.block_result(id, ty)
+        self.serial ← nested.serial
+        nested.lines.append("      stablehlo.return § : §"(label, ty))
+        return nested.lines.join("\n")
+    }
+
+    fn conditional(int expr, string kind) → string ⇥ string {
+        let _ r ← self.reader
+        let _ key ← r.atom(expr, 1)
+        if ¬ self.kinds.has(key) or self.kinds[key] ≢ "tensor<i1>" then throw "expected scalar condition"
+        let _ yes ← self.region(r.child(expr, 2), kind)
+        let _ no ← self.region(r.child(expr, 3), kind)
+        return self.put(«"stablehlo.if"(§) ({↵§↵  }, {↵§↵  }) : (tensor<i1>) -> §»(self.names[key], yes, no, kind))
+    }
+
+    fn lower(int expr, string kind) → string ⇥ string {
+        let _ r ← self.reader
+        let _ tag ← r.atom(expr, 0)
+        if tag ≡ "literal" then return self.literal(expr, kind)
+        if tag ≡ "if" then return self.conditional(expr, kind)
+        if tag ≡ "block" then return self.block_result(expr, kind)
+        if tag ≡ "copy" {
+            let _ key ← r.atom(expr, 1)
+            if ¬ self.names.has(key) or self.kinds[key] ≢ kind then throw "invalid copy"
+            return self.names[key]
+        }
+        return self.operands(expr, tag, kind)
+    }
+
+    fn operands(int expr, string tag, string kind) → string ⇥ string {
+        let _ r ← self.reader
+        let bool packed ← tag ≡ "tuple"
+        if ¬ ["tuple", "tensor", "binary", "unary", "call"].contains(tag) then throw "unsupported AIR expression " + tag
+        let _ op ← when packed or tag ≡ "call" then tag else r.atom(expr, 1)
+        let int start ← when packed then 1 else 2
+        mut list<string> args ← []
+        mut list<string> tys ← []
+        let _ items ← r.kids(expr)
+        if items.length() ≺ start then throw "missing AIR operands"
+        for from items[start ‥ items.length()] let node {
+            if sexp.is_list(r.tree, node) {
+                check_attribute(op, r.atom(node, 0))
+                continue
+            }
+            let _ key ← sexp.text(r.tree, node)
+            if ¬ self.names.has(key) then throw "undefined AIR value"
+            args.append(self.names[key])
+            tys.append(self.kinds[key])
+        }
+        if tag ≡ "call" {
+            let _ key ← r.prop(expr, "def")
+            if ¬ self.symbols.has(key) then throw "unknown callee"
+            return self.put(«func.call @"§"(§) : (§) -> §»(self.symbols[key], args.join(", "), tys.join(", "), kind))
+        }
+        return self.apply_op(expr, op, kind, args, tys)
+    }
+
+    fn literal(int expr, string kind) → string ⇥ string {
+        let _ r ← self.reader
+        let _ lit ← r.child(expr, 1)
+        let _ form ← r.atom(lit, 0)
+        if form ≡ "bool" {
+            let _ token ← r.atom(lit, 1)
+            if token ≢ "true" and token ≢ "false" then throw "invalid boolean"
+            return self.constant(token, kind)
+        }
+        if form ≡ "int" {
+            let _ text ← r.atom(lit, 1)
+            let int value
+            do {
+                value ↤ text
+            }
+            catch err {
+                let _ ? ← err
+                throw "invalid integer"
+            }
+            return self.constant("§"(value), kind)
+        }
+        if form ≡ "float" {
+            let _ raw ← r.prop(lit, "bits")
+            if ¬ raw.starts_with("|#x") or raw.length() ≢ 20 or ¬ raw.ends_with("|") then throw "invalid float bits " + raw
+            let u64 pattern
+            do {
+                pattern ↤ raw[3 ‥ 19] via hex
+            }
+            catch err {
+                let _ ? ← err
+                throw "invalid float"
+            }
+            let f64 value ↤ pattern ↦ b64
+            return self.constant(float_text(value, kind), kind)
+        }
+        throw "unsupported literal " + form
+    }
+
+    fn apply_op(int expr, string op, string kind, list<string> args, list<string> tys) → string ⇥ string {
+        let bool packed ← op ≡ "tuple"
+        if packed then return self.put(«"stablehlo.tuple"(§) : (§) -> §»(args.join(", "), tys.join(", "), kind))
+        if args.length() ≡ 0 then throw "missing operands"
+        let _ x ← args[0]
+        let _ ty ← tys[0]
+        if args.length() ≡ 1 {
+            if op ≡ "softmax" then return self.softmax(x, ty)
+            if op ≡ "mean" or op ≡ "sum" then return self.aggregate(x, ty, kind, op)
+            if ty ≡ kind then return self.unary(operation(op, 1), x, kind)
+        }
+        if args.length() ≢ 2 then throw "wrong arity for " + op
+        return self.pair(expr, op, kind, x, ty, args[1], tys[1])
+    }
+
+    fn pair(int expr, string op, string kind, string x, string ty, string y, string other) → string ⇥ string {
+        let _ r ← self.reader
+        if op ≡ "matmul" then return self.dot(x, ty, y, other, kind)
+        if op ≡ "fill" then return self.broadcast(y, other, kind, "")
+        if op ≡ "indexed-gather" then return self.gather(r.prop(expr, "axis"), x, ty, y, other, kind)
+        if op ≡ "rms-norm" {
+            let _ axis ← r.prop(expr, "axis")
+            let _ raw_bits ← r.prop(expr, "epsilon-bits")
+            let u64 bits
+            do {
+                bits ↤ raw_bits
+            }
+            catch err {
+                let _ ? ← err
+                throw "invalid epsilon"
+            }
+            let f64 epsilon ↤ bits ↦ b64
+            return self.rms(x, y, ty, other, axis, epsilon)
+        }
+        if op ≡ "cross-entropy" and ty ≡ other then return self.loss(x, y, ty)
+        return self.elementwise(op, x, ty, y, other, kind)
+    }
+
+    fn elementwise(string op, string x, string ty, string y, string other, string kind) → string ⇥ string {
+        if ["eq", "ne", "lt", "le", "gt", "ge"].contains(op) and ty ≡ other {
+            mut string mode ← "SIGNED"
+            if ty.contains("f") then mode ← "FLOAT"
+            if ty.contains("ui") then mode ← "UNSIGNED"
+            return self.put(«"stablehlo.compare"(§, §) <{comparison_direction = #stablehlo<comparison_direction §>, compare_type = #stablehlo<comparison_type §>}> : (§, §) -> §»(x, y, op.uppercase(), mode, ty, other, kind))
+        }
+        let _ name ← operation(op, 2)
+        let _ lhs ← self.expand(x, ty, kind)
+        let _ rhs ← self.expand(y, other, kind)
+        return self.binary(name, lhs, rhs, kind)
+    }
+
+    fn expand(string arg, string ty, string kind) → string ⇥ string {
+        if ty ≡ kind then return arg
+        if shape(ty).length() ≢ 0 or ¬ kind.ends_with("x" + ty[7 ‥ ty.length()]) then throw "unsupported broadcast"
+        return self.broadcast(arg, ty, kind, "")
+    }
+
+    fn dot(string x, string ty, string y, string other, string kind) → string ⇥ string {
+        let _ left ← shape(ty)
+        let _ right ← shape(other)
+        if left.length() ≢ 2 or right.length() ≢ 2 or left[1] ≢ right[0] then throw "expected compatible matrices"
+        return self.put(«"stablehlo.dot_general"(§, §) <{dot_dimension_numbers = #stablehlo.dot<lhs_batching_dimensions = [], rhs_batching_dimensions = [], lhs_contracting_dimensions = [1], rhs_contracting_dimensions = [0]>}> : (§, §) -> §»(x, y, ty, other, kind))
+    }
+
+    fn gather(string axis, string x, string ty, string y, string other, string kind) → string ⇥ string {
+        let _ dims ← shape(ty)
+        if dims.length() ≢ 2 or shape(other).length() ≢ 1 or (axis ≢ "0" and axis ≢ "1") then throw "unsupported gather shape"
+        let _ offset ← when axis ≡ "0" then "1" else "0"
+        let _ sizes ← when axis ≡ "0" then "1, §"(dims[1]) else "§, 1"(dims[0])
+        return self.put(«"stablehlo.gather"(§, §) {dimension_numbers = #stablehlo.gather<offset_dims = [§], collapsed_slice_dims = [§], start_index_map = [§], index_vector_dim = 1>, indices_are_sorted = false, slice_sizes = array<i64: §>} : (§, §) -> §»(x, y, offset, axis, axis, sizes, ty, other, kind))
+    }
+
+    fn constant(string value, string ty) → string {
+        return self.put("stablehlo.constant dense<§> : §"(value, ty))
+    }
+
+    fn unary(string op, string x, string ty) → string {
+        return self.put("stablehlo.§ § : §"(op, x, ty))
+    }
+
+    fn binary(string op, string x, string y, string ty) → string {
+        return self.put("stablehlo.§ §, § : §"(op, x, y, ty))
+    }
+
+    fn broadcast(string x, string ty, string target, string axes) → string {
+        let _ suffix ← when axes ≡ "" then "" else ": " + axes
+        return self.put(«"stablehlo.broadcast_in_dim"(§) <{broadcast_dimensions = array<i64§>}> : (§) -> §»(x, suffix, ty, target))
+    }
+
+    fn reduce_axes(string x, string ty, string target, string axes, bool maximum) → string {
+        let _ zero ← when maximum then "0xFF800000" else "0.000000e+00"
+        let _ init ← self.constant(zero, "tensor<f32>")
+        let _ n ← self.serial
+        let _ op ← when maximum then "maximum" else "add"
+        return self.put(«"stablehlo.reduce"(§, §) ({↵    ^bb0(%lhs§: tensor<f32>, %rhs§: tensor<f32>):↵      %r§ = stablehlo.§ %lhs§, %rhs§ : tensor<f32>↵      stablehlo.return %r§ : tensor<f32>↵    }) {dimensions = array<i64: §>} : (§, tensor<f32>) -> §»(x, init, n, n, n, op, n, n, n, axes, ty, target))
+    }
+
+    fn softmax(string x, string ty) → string ⇥ string {
+        let _ dims ← shape(ty)
+        let _ last ← dims.length() - 1
+        if last ≺ 0 or ¬ ty.ends_with("xf32>") then throw "softmax requires f32 tensor"
+        let _ reduced ← tensor_type(dims[0 ‥ last], "f32")
+        let _ axis ← "§"(last)
+        let _ axes ← dimensions(last)
+        let _ peak ← self.reduce_axes(x, ty, reduced, axis, true)
+        let _ shift ← self.broadcast(peak, reduced, ty, axes)
+        let _ shifted ← self.binary("subtract", x, shift, ty)
+        let _ weights ← self.unary("exponential", shifted, ty)
+        let _ total ← self.reduce_axes(weights, ty, reduced, axis, false)
+        let _ divisor ← self.broadcast(total, reduced, ty, axes)
+        return self.binary("divide", weights, divisor, ty)
+    }
+
+    fn loss(string x, string y, string ty) → string ⇥ string {
+        let _ dims ← shape(ty)
+        let _ probs ← self.softmax(x, ty)
+        let _ scalar ← "tensor<f32>"
+        let _ eps ← self.constant(float_text(1e-7, scalar), scalar)
+        let _ bias ← self.broadcast(eps, scalar, ty, "")
+        let _ safe ← self.binary("add", probs, bias, ty)
+        let _ logs ← self.unary("log", safe, ty)
+        let _ weighted ← self.binary("multiply", y, logs, ty)
+        let _ total ← self.reduce_axes(weighted, ty, scalar, dimensions(dims.length()), false)
+        let _ neg ← self.unary("negate", total, scalar)
+        let _ batch ← when dims.length() ≡ 1 then "1" else dims[0]
+        let int count
+        do {
+            count ↤ batch
+        }
+        catch err {
+            let _ ? ← err
+            throw "invalid batch"
+        }
+        let _ divisor ← self.constant(float_text(count ↦ f64, scalar), scalar)
+        return self.binary("divide", neg, divisor, scalar)
+    }
+
+    fn rms(string x, string gamma, string ty, string scale_ty, string axis, f64 epsilon) → string ⇥ string {
+        let _ dims ← shape(ty)
+        let _ last ← dims.length() - 1
+        if last ≺ 0 or ¬ ty.ends_with("xf32>") then throw "expected f32 tensor"
+        if axis ≢ "+§"(last) and axis ≢ "-1" then throw "expected final RMS axis"
+        let _ scalar ← "tensor<f32>"
+        let _ reduced ← tensor_type(dims[0 ‥ last], "f32")
+        let int extent
+        do {
+            extent ↤ dims[last]
+        }
+        catch err {
+            let _ ? ← err
+            throw "invalid RMS width"
+        }
+        let _ eps ← self.constant(float_text(epsilon, scalar), scalar)
+        let _ square ← self.binary("multiply", x, x, ty)
+        let _ total ← self.reduce_axes(square, ty, reduced, "§"(last), false)
+        let _ width ← self.constant(float_text(extent ↦ f64, scalar), scalar)
+        let _ divisor ← self.broadcast(width, scalar, reduced, "")
+        let _ avg ← self.binary("divide", total, divisor, reduced)
+        let _ bias ← self.broadcast(eps, scalar, reduced, "")
+        let _ adjusted ← self.binary("add", avg, bias, reduced)
+        let _ inv ← self.unary("rsqrt", adjusted, reduced)
+        let _ factor ← self.broadcast(inv, reduced, ty, dimensions(last))
+        let _ scale ← self.broadcast(gamma, scale_ty, ty, "§"(last))
+        let _ norm ← self.binary("multiply", x, factor, ty)
+        return self.binary("multiply", norm, scale, ty)
+    }
+
+    fn aggregate(string x, string ty, string kind, string op) → string ⇥ string {
+        let _ dims ← shape(ty)
+        if dims.length() ≡ 0 or ¬ ty.ends_with("xf32>") or kind ≢ "tensor<f32>" then throw "expected f32 reduction"
+        let _ wide ← tensor_type(dims, "f64")
+        let _ n ← self.serial
+        self.lines.append(«    %wide§ = stablehlo.convert § : (§) -> §↵    %init§ = stablehlo.constant dense<0.000000e+00> : tensor<f64>↵    %reduced§ = "stablehlo.reduce"(%wide§, %init§) ({↵    ^bb0(%lhs§: tensor<f64>, %rhs§: tensor<f64>):↵      %sum§ = stablehlo.add %lhs§, %rhs§ : tensor<f64>↵      stablehlo.return %sum§ : tensor<f64>↵    }) {dimensions = array<i64: §>} : (§, tensor<f64>) -> tensor<f64>»(n, x, ty, wide, n, n, n, n, n, n, n, n, n, n, dimensions(dims.length()), wide))
+        mut string result_name ← "%reduced§"(n)
+        if op ≡ "mean" {
+            mut int count ← 1
+            for from dims let dim {
+                let int extent
+                do {
+                    extent ↤ dim
+                }
+                catch err {
+                    let _ ? ← err
+                    throw "invalid extent"
+                }
+                if extent ≡ 0 or count ≻ 9223372036854775807 / extent then throw "invalid mean size"
+                count ← count * extent
+            }
+            self.lines.append("    %count§ = stablehlo.constant dense<§.0> : tensor<f64>"(n, count))
+            self.lines.append("    %mean§ = stablehlo.divide %reduced§, %count§ : tensor<f64>"(n, n, n))
+            result_name ← "%mean§"(n)
+        }
+        return self.put("stablehlo.convert § : (tensor<f64>) -> tensor<f32>"(result_name))
+    }
+}
+
+fn dimensions(int rank) → string {
+    mut list<string> axes ← []
+    for exclusive rank let i {
+        axes.append("§"(i))
+    }
+    return axes.join(", ")
+}
+
+fn shape(string ty) → list<string> ⇥ string {
+    if ¬ ty.starts_with("tensor<") then throw "expected tensor"
+    let _ parts ← ty[7 ‥ ty.length() - 1].split("x")
+    return parts[0 ‥ parts.length() - 1]
+}
+
+fn float_text(f64 value, string kind) → string ⇥ string {
+    if kind ≡ "tensor<f32>" {
+        let f32 small ↤ value
+        let list<b8, [4]> octets ↤ small via be
+        return hex_bytes(octets)
+    }
+    if kind ≡ "tensor<f64>" {
+        let list<b8, [8]> octets ↤ value via be
+        return hex_bytes(octets)
+    }
+    throw "unsupported float type"
+}
+
+fn operation(string op, int arity) → string ⇥ string {
+    if arity ≡ 1 {
+        if op ≡ "neg" then return "negate"
+        if op ≡ "exp" then return "exponential"
+        for from ["not", "abs", "sqrt", "rsqrt", "log", "tanh"] let name {
+            if op ≡ name then return name
+        }
+        throw "unsupported unary operation " + op
+    }
+    return binary_name(op)
+}
+
+fn binary_name(string op) → string ⇥ string {
+    if op ≡ "sub" then return "subtract"
+    if op ≡ "mul" then return "multiply"
+    if op ≡ "div" then return "divide"
+    if op ≡ "max" then return "maximum"
+    if op ≡ "min" then return "minimum"
+    for from ["add", "and", "or", "xor"] let name {
+        if op ≡ name then return name
+    }
+    throw "unsupported AIR operation " + op
+}
+
+fn hex_bytes<size N>(list<b8, [N]> octets) → string {
+    let string[16] digits ← "0123456789ABCDEF"
+    mut string result ← "0x"
+    for exclusive octets.length() let i {
+        let int v ↤ octets[i]
+        result ← "§§§"(result, digits[v / 16], digits[v % 16])
+    }
+    return result
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≺ 1 {
+        console.warn_line("usage: faber-emit-stablehlo <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+        do {
+            console.write_line(protocol.capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(0)
+    }
+
+    if cmd ≢ "emit" {
+        console.warn_line("usage: faber-emit-stablehlo <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    mut string document ← ""
+
+    if args.length() ≽ 2 and args[1] ≢ "-" {
+        let string path ← args[1]
+
+        do {
+            document ← fs.read_file<string>(path)
+        }
+        catch err {
+            let _ ? ← err
+            protocol.write_refusal("refusal", "io", "stablehlo_io_error", "io", "failed to read §"(path))
+            process.exit_process(66)
+        }
+    }
+    else {
+        document ← protocol.read_all_stdin()
+    }
+
+    do {
+        let string section ← air_section(document)
+        let sexp.Tree tree ← sexp.parse(section)
+        let string code ← translate(tree)
+        console.write_partial(code)
+    }
+    catch err {
+        protocol.write_refusal("refusal", "unsupported", "stablehlo_air", "air", "§"(err))
+        process.exit_process(2)
+    }
+}

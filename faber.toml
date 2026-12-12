@@ -9,4 +9,5 @@ members = [
     "haskell",
     "wgsl",
     "wasm",
+    "stablehlo",
 ]
