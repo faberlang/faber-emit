@@ -277,6 +277,24 @@ main {{
 """)
         program.write_text(bad)
         assert "index out of bounds" in run("racket", program, status=70).stderr
+    conversions, _ = capture("conversions", r'''import from "norma:console"
+@ json
+class Point {
+    mut int x
+    mut int ∪ none y
+}
+main {
+    let json data ← { "x": 7 }
+    let Point p ← data ↦ Point
+    console.out ⇇ "§,§\n"(p.x, p.y)
+    let d64 amount ← "0.123456785" ↦ d64 ⊥ 9.0
+    console.out ⇇ "§\n"(amount)
+    let list<value> bad ← ["5"]
+    let list<int> nums ← bad ↦ list<int> ⊥ [0]
+    console.out ⇇ "§\n"(nums)
+}
+''')
+    assert execute(conversions, 0) == "7,none\n0.12345678\n[0]\n"
     if os.environ.get("TEST_SINGLE_MIR"):
         single = run(FABER, "emit", "--target", "rktprobe", "-", data=cli, env=env)
         execute(single.stdout, 2)
