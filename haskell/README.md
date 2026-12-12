@@ -1,6 +1,6 @@
 # `faber-emit-haskell`
 
-Pure-Faber external emitter plugin for [Faber](https://github.com/faberlang/faber) that consumes canonical `+++ sexp hir` (schema `158`) and emits standards-compliant Haskell 2010 (`.hs`) source code.
+Pure-Faber external emitter plugin for [Faber](https://github.com/faberlang/faber) that consumes canonical `+++ sexp hir` (schema `159`) and emits standards-compliant Haskell 2010 (`.hs`) source code.
 
 ## Building
 
