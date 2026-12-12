@@ -10,4 +10,5 @@ members = [
     "wgsl",
     "wasm",
     "stablehlo",
+    "sexp",
 ]

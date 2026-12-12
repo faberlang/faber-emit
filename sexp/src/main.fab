@@ -1,0 +1,766 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:sexp"
+
+import from "./protocol"
+import from "norma:json"
+import from "norma:value"
+
+class Reader {
+    let sexp.Tree tree
+
+    fn kids(int id) → list<int> {
+        return sexp.kids_of(self.tree, id)
+    }
+
+    fn child(int id, int pos) → int ⇥ string {
+        let _ items ← self.kids(id)
+        if pos ≺ 0 or pos ≽ items.length() then throw "incomplete IR form"
+        return items[pos]
+    }
+
+    fn atom(int id, int pos) → string ⇥ string {
+        let _ item ← self.child(id, pos)
+        if sexp.is_list(self.tree, item) then throw "expected IR atom"
+        return sexp.text(self.tree, item)
+    }
+
+    fn field(int id, string key) → int ⇥ string {
+        mut int found ← -1
+        for from self.kids(id) let item {
+            if sexp.count(self.tree, item) ≻ 0 and self.atom(item, 0) ≡ key {
+                if found ≽ 0 then throw "duplicate IR field " + key
+                found ← item
+            }
+        }
+        if found ≺ 0 then throw "missing IR field " + key
+        return found
+    }
+
+    fn prop(int id, string key) → string ⇥ string {
+        return self.atom(self.field(id, key), 1)
+    }
+
+    fn val(int id, string key) → int ⇥ string {
+        return self.child(self.field(id, key), 1)
+    }
+
+    fn tag(int id) → string ⇥ string {
+        if sexp.is_list(self.tree, id) then return self.atom(id, 0)
+        return sexp.text(self.tree, id)
+    }
+
+    fn payload(int id) → int ⇥ string {
+        let _ wrap ← self.child(id, 1)
+        if ¬ ["struct", "newtype"].contains(self.tag(wrap)) then throw "invalid MIR variant"
+        return self.child(wrap, 1)
+    }
+
+    fn symbol_name(string raw) → string ⇥ string {
+        let int index ↤ raw ⊥ (-1)
+        let _ names ← self.val(self.tree.root, "symbols")
+        if index ≺ 0 then throw "invalid symbol"
+        return quoted(self.atom(names, index))
+    }
+}
+
+fn quoted(string raw) → string {
+    return «"§"»(raw.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
+}
+
+# MIR stores source escapes in the symbol table. Decode once before quoting
+# the resulting value for the Racket reader.
+fn literal(string raw) → string ⇥ string {
+    mut list<string> chars ← []
+    mut bool escaped ← false
+    for from raw let c {
+        let _ ch ← c ↦ string
+        if escaped {
+            if ch ≡ "n" then chars.append("\n")
+            elif ch ≡ "r" then chars.append("\r")
+            elif ch ≡ "t" then chars.append("\t")
+            elif ["\\", «"», "§"].contains(ch) then chars.append(ch)
+            else {
+                throw "unsupported string escape"
+            }
+            escaped ← false
+        }
+        elif ch ≡ "\\" then escaped ← true
+        else {
+            chars.append(ch)
+        }
+    }
+    if escaped then throw "incomplete string escape"
+    return quoted(chars.join(""))
+}
+
+fn number_text(string raw) → string ⇥ string {
+    if raw.length() ≡ 0 then throw "missing number"
+    for from raw let c {
+        if ¬ "0123456789".contains(c ↦ string) then throw "invalid index"
+    }
+    return raw
+}
+
+fn integer_literal(string raw) → string ⇥ string {
+    if raw.starts_with("+") or raw.starts_with("-") {
+        return "§§"(raw[0 ‥ 1], number_text(raw[1 ‥ raw.length()]))
+    }
+    return number_text(raw)
+}
+
+fn section(string doc, string tier) → Reader ⇥ string {
+    mut bool active ← false
+    mut bool found ← false
+    mut list<string> lines ← []
+    for from doc.replace("\r\n", "\n").split("\n") let line {
+        if line.starts_with("+++") {
+            active ← line ≡ "+++ sexp " + tier
+            if active and found then throw "duplicate " + tier
+            if active then found ← true
+        }
+        elif active {
+            lines.append(line)
+        }
+    }
+    if ¬ found then throw "missing " + tier
+    do {
+        let _ tree ← sexp.parse(lines.join("\n"))
+        return Reader { tree ← tree }
+    }
+    catch err {
+        throw sexp.describe(err)
+    }
+}
+
+class Link {
+    mut string document
+    mut int function
+    mut int definition
+}
+
+class Module {
+    mut string source = ""
+    let bool provider = false
+    let bool console_device = false
+    mut string document
+    mut map<string, Link> mir_links
+}
+
+class Package {
+    mut int version
+    mut string entry
+    mut list<Module> modules
+    mut list<Module> mir_providers
+}
+
+fn operation(string op) → string ⇥ string {
+    if op ≡ "Add" then return "+"
+    if op ≡ "Sub" then return "-"
+    if op ≡ "Mul" then return "*"
+    if op ≡ "Eq" then return "equal?"
+    if op ≡ "Gt" then return ">"
+    if op ≡ "Lt" then return "<"
+    if op ≡ "Ge" then return ">="
+    if op ≡ "Le" then return "<="
+    if op ≡ "And" then return "and"
+    if op ≡ "Or" then return "or"
+    throw "unsupported binary " + op
+}
+
+# Function identity is scoped to a module. Only explicit links cross modules.
+class Unit {
+    let Reader r
+    let string prefix
+    let list<int> functions
+    let map<string, string> links
+    let bool entry
+    let Plan plan
+
+    fn base(int id) → string ⇥ string {
+        let _ kind ← self.r.tag(id)
+        if ¬ ["Temp", "Local"].contains(kind) then throw "unsupported place base " + kind
+        return kind + number_text(self.r.tag(self.r.payload(id)))
+    }
+
+    fn keys(int place) → list<string> ⇥ string {
+        mut list<string> fields ← []
+        for from self.r.kids(self.r.val(place, "projections")) let item {
+            if self.r.tag(item) ≢ "Field" then throw "unsupported projection"
+            fields.append(self.r.symbol_name(self.r.tag(self.r.payload(item))))
+        }
+        return fields
+    }
+
+    fn store(int place, string expr) → string ⇥ string {
+        if ¬ sexp.is_list(self.r.tree, place) {
+            if self.r.tag(place) ≢ "#nil" then throw "invalid destination"
+            return "(void §)"(expr)
+        }
+        let _ name ← self.base(self.r.val(place, "base"))
+        let _ path ← self.keys(place)
+        if path.length() ≡ 0 then return "(set! § §)"(name, expr)
+        return "(set! § (put § (list §) §))"(name, name, path.join(" "), expr)
+    }
+
+    fn operand(int id) → string ⇥ string {
+        let _ kind ← self.r.tag(id)
+        if kind ≡ "#nil" then return "(void)"
+        if kind ≡ "Temp" or kind ≡ "Local" then return self.base(id)
+        let _ inner ← self.r.payload(id)
+        if kind ≡ "Place" {
+            mut string expr ← self.base(self.r.val(inner, "base"))
+            for from self.keys(inner) let key {
+                expr ← "(hash-ref § §)"(expr, key)
+            }
+            return expr
+        }
+        if kind ≡ "Constant" then return self.constant_code(inner)
+        throw "unsupported operand " + kind
+    }
+
+    fn constant_code(int inner) → string ⇥ string {
+        let _ ty ← self.r.tag(inner)
+        if ty ≡ "Unit" or ty ≡ "Nil" then return "(void)"
+        let _ raw ← self.r.tag(self.r.payload(inner))
+        if ty ≡ "Int" then return integer_literal(raw)
+        if ty ≡ "Bool" and ["#true", "#false"].contains(raw) then return raw
+        if ty ≡ "String" {
+            let int index ↤ raw ⊥ (-1)
+            return literal(self.r.atom(self.r.val(self.r.tree.root, "symbols"), index))
+        }
+        throw "unsupported constant " + ty
+    }
+
+    fn expr(int id) → string ⇥ string {
+        let _ body ← self.r.payload(id)
+        let _ kind ← self.r.tag(id)
+        if kind ≡ "Operand" then return self.operand(body)
+        if kind ≡ "Binary" {
+            let _ lhs ← self.operand(self.r.val(body, "lhs"))
+            let _ rhs ← self.operand(self.r.val(body, "rhs"))
+            return "(§ § §)"(operation(self.r.prop(body, "op")), lhs, rhs)
+        }
+        throw "unsupported expression " + kind
+    }
+
+    fn resolve_call(int callee) → string ⇥ string {
+        if self.r.tag(callee) ≢ "Definition" then throw "unsupported callee"
+        let _ source ← self.r.prop(self.r.payload(callee), "source")
+        if self.links.has(source) then return self.links[source]
+        mut string result ← ""
+        for from self.functions let f {
+            if self.r.prop(f, "source") ≡ source {
+                if result ≢ "" then throw "ambiguous callee"
+                result ← self.prefix + number_text(self.r.prop(f, "id"))
+            }
+        }
+        if result ≡ "" then throw "unresolved call " + source
+        return result
+    }
+
+    fn call_code(int body, int dest) → string ⇥ string {
+        let _ target ← self.resolve_call(self.r.val(body, "callee"))
+        let _ args ← self.r.kids(self.r.val(body, "args"))
+        mut list<string> parts ← []
+        for from args let arg {
+            parts.append(self.operand(arg))
+        }
+        mut string update ← ""
+        if args.length() ≻ 0 and self.r.tag(args[0]) ≡ "Place" {
+            let _ writeback ← self.store(self.r.payload(args[0]), "(cdr result)")
+            update ← "(when (cdr result) §)"(writeback)
+        }
+        return "(let ([result (§ §)]) § §)"(target, parts.join(" "), update, self.store(dest, "(car result)"))
+    }
+
+    fn construct(int body, int dest, bool in_entry) → string ⇥ string {
+        let _ agg ← self.r.val(body, "aggregate")
+        let _ shape ← self.r.tag(self.r.val(agg, "kind"))
+        let _ fields ← self.r.val(agg, "fields")
+        if ¬ ["Record", "Struct"].contains(shape) or self.r.tag(fields) ≢ "Named" then throw "unsupported aggregate"
+        mut list<string> items ← []
+        for from self.r.kids(self.r.payload(fields)) let field {
+            let _ key ← self.r.symbol_name(self.r.prop(field, "name"))
+            let _ initial ← self.operand(self.r.val(field, "value"))
+            items.append(key)
+            if in_entry and shape ≡ "Record" {
+                items.append("(hash-ref parsed § (lambda () §))"(key, initial))
+            }
+            else {
+                items.append(initial)
+            }
+        }
+        return self.store(dest, "(hash §)"(items.join(" ")))
+    }
+
+    fn statement(int id, bool in_entry) → string ⇥ string {
+        let _ kind ← self.r.tag(id)
+        let _ body ← self.r.payload(id)
+        if kind ≡ "Assign" {
+            return self.store(self.r.val(body, "place"), self.expr(self.r.val(self.r.val(body, "value"), "kind")))
+        }
+        let _ dest ← self.r.val(body, "destination")
+        if kind ≡ "Call" then return self.call_code(body, dest)
+        if kind ≡ "Construct" then return self.construct(body, dest, in_entry)
+        if kind ≡ "RuntimeCall" then return self.runtime(self.r.val(body, "call"), dest)
+        throw "unsupported statement " + kind
+    }
+
+    fn format_text(int op, list<int> args) → string ⇥ string {
+        let _ raw ← self.r.prop(self.r.payload(op), "template")
+        let int index ↤ raw ⊥ (-1)
+        let _ template ← self.r.atom(self.r.val(self.r.tree.root, "symbols"), index)
+        let _ pieces ← template.split("§")
+        if pieces.length() ≢ args.length() + 1 then throw "unsupported format template"
+        mut list<string> parts ← [literal(pieces[0])]
+        for exclusive args.length() let i {
+            parts.append("(show §)"(self.operand(args[i])))
+            parts.append(literal(pieces[i + 1]))
+        }
+        return "(string-append §)"(parts.join(" "))
+    }
+
+    fn runtime(int invocation, int dest) → string ⇥ string {
+        let _ args ← self.r.kids(self.r.val(invocation, "args"))
+        let _ op ← self.r.val(invocation, "intrinsic")
+        let _ tag ← self.r.tag(op)
+        if tag ≡ "FormatString" then return self.store(dest, self.format_text(op, args))
+        if args.length() ≢ 1 then throw "unsupported runtime arguments"
+        if tag ≡ "Panic" then return "(begin (displayln § (current-error-port)) (exit 70))"(self.operand(args[0]))
+
+        # Immutable hashes already have value semantics.
+        if self.r.tag(op) ≡ "Duplicate" then return self.store(dest, self.operand(self.r.child(self.r.val(invocation, "args"), 0)))
+        if self.r.tag(op) ≡ "Convert" {
+            let _ conv ← self.r.payload(op)
+            let _ ty ← self.r.prop(self.r.val(conv, "target_ty"), "semantic")
+            let int index ↤ ty ⊥ (-1)
+            let _ target ← self.r.child(self.r.val(self.r.val(self.r.tree.root, "types"), "types"), index)
+            if self.r.tag(target) ≢ "Primitive" or self.r.tag(self.r.payload(target)) ≢ "Int" or self.r.tag(self.r.val(conv, "recovery")) ≢ "#nil" then throw "unsupported conversion"
+            return self.store(dest, "(checked-int §)"(self.operand(self.r.child(self.r.val(invocation, "args"), 0))))
+        }
+        throw "unsupported runtime operation " + tag
+    }
+
+    # Resolve the actual channel selected by the linked console implementation.
+    # Both sinks have the same method spelling and live in separate type arenas.
+    fn console_sink(int f, string name) → string ⇥ string {
+        if self.r.symbol_name(self.r.prop(f, "name")) ≢ quoted("sink") then throw "unsupported console function"
+        let _ first ← self.r.child(self.r.val(f, "blocks"), 0)
+        let _ stmt ← self.r.child(self.r.val(first, "statements"), 0)
+        let _ kind ← self.r.val(stmt, "kind")
+        if self.r.tag(kind) ≢ "RuntimeCall" then throw "missing sink channel"
+        let _ invocation ← self.r.val(self.r.payload(kind), "call")
+        if self.r.prop(invocation, "intrinsic") ≢ "ChannelOpen" then throw "unsupported sink channel"
+        let _ route ← self.operand(self.r.child(self.r.val(invocation, "args"), 0))
+        if ¬ [quoted("consolum:dic"), quoted("consolum:mone")].contains(route) then throw "unknown console route"
+        let _ port ← when route ≡ quoted("consolum:dic") then "current-output-port" else "current-error-port"
+        return "(define (§ receiver text) (display text (§)) (cons (void) #f))"(name, port)
+    }
+
+    fn receiver(int f) → string ⇥ string {
+        let _ source ← self.r.prop(f, "source")
+        let _ methods ← self.r.val(self.r.val(self.r.tree.root, "metadata"), "method_defs")
+        for from self.r.kids(methods) let method {
+            if self.r.tag(method) ≡ source {
+                let _ param ← self.r.child(self.r.val(f, "params"), 0)
+                return "Local" + number_text(self.r.prop(param, "local"))
+            }
+        }
+        return "#f"
+    }
+
+    fn finish(int term, string receiver) → string ⇥ string {
+        let _ kind ← self.r.tag(term)
+        if kind ≡ "Unreachable" then return "(error 'unreachable)"
+        let _ body ← self.r.payload(term)
+        if kind ≡ "TryCall" {
+            let _ invocation ← self.call_code(body, self.r.val(body, "destination"))
+            let _ fail ← self.store(self.r.val(body, "error_place"), "(exn-message err)")
+            let _ ok ← number_text(self.r.prop(body, "ok_block"))
+            let _ error_block ← number_text(self.r.prop(body, "error_block"))
+            return "(step (with-handlers ([exn:fail:filesystem? (lambda (err) § §)]) § §))"(fail, error_block, invocation, ok)
+        }
+        if kind ≡ "Return" then return "(cons § §)"(self.operand(body), receiver)
+        if kind ≡ "Goto" then return "(step §)"(number_text(self.r.tag(body)))
+        if kind ≡ "Branch" {
+            let _ cond ← self.operand(self.r.val(body, "condition"))
+            return "(step (if § § §))"(cond, number_text(self.r.prop(body, "then_block")), number_text(self.r.prop(body, "else_block")))
+        }
+        throw "unsupported terminator " + kind
+    }
+
+    fn frame(int f, string name) → list<string> ⇥ string {
+        mut list<string> params ← []
+        for from self.r.kids(self.r.val(f, "params")) let param {
+            if self.r.prop(param, "mode") ≢ "Owned" then throw "unsupported parameter mode"
+            params.append("Local" + number_text(self.r.prop(param, "local")))
+        }
+        mut list<string> code ← ["(define (§ §)"(name, params.join(" "))]
+        for from ["locals", "temps"] let group {
+            let _ stem ← when group ≡ "locals" then "Local" else "Temp"
+            for from self.r.kids(self.r.val(f, group)) let slot {
+                let _ var_name ← stem + number_text(self.r.prop(slot, "id"))
+                if ¬ params.contains(var_name) then code.append("  (define § (void))"(var_name))
+            }
+        }
+        return code
+    }
+
+    fn record_seed(int op, string expected) → bool ⇥ string {
+        if self.r.tag(op) ≡ "Construct" {
+            let _ agg ← self.r.val(self.r.payload(op), "aggregate")
+            if self.r.tag(self.r.val(agg, "kind")) ≡ "Record" {
+                mut list<string> fields ← []
+                for from self.r.kids(self.r.payload(self.r.val(agg, "fields"))) let field {
+                    fields.append(self.r.symbol_name(self.r.prop(field, "name")))
+                }
+                if fields.join(" ") ≢ expected then throw "CLI record mismatch"
+                return true
+            }
+        }
+        return false
+    }
+
+    fn render(int f) → string ⇥ string {
+        let _ name ← self.prefix + number_text(self.r.prop(f, "id"))
+        let _ is_entry ← self.entry and self.r.prop(f, "name") ≡ "#nil"
+        if self.r.prop(f, "is_async") ≢ "#false" or self.r.prop(f, "is_generator") ≢ "#false" then throw "unsupported function"
+        mut list<string> code ← self.frame(f, name)
+        code.append("  (let step ([pc 0]) (case pc")
+        let _ recv ← self.receiver(f)
+        let _ surface_name ← when is_entry then "entry" else name
+        mut bool seed ← self.plan.records.has(surface_name)
+        for from self.r.kids(self.r.val(f, "blocks")) let block {
+            code.append("    [(§)"(number_text(self.r.prop(block, "id"))))
+            for from self.r.kids(self.r.val(block, "statements")) let stmt {
+                let _ op ← self.r.val(stmt, "kind")
+                code.append("      " + self.statement(op, seed))
+                if seed and self.record_seed(op, self.plan.records[surface_name]) then seed ← false
+            }
+            let _ term ← self.r.val(self.r.val(block, "terminator"), "kind")
+            code.append("      §]"(self.finish(term, recv)))
+        }
+        if seed and self.plan.records[surface_name] ≢ "" then throw "missing CLI record"
+        code.append("    [else (error 'block)])))")
+        return code.join("\n")
+    }
+}
+
+class Plan {
+    let string code = ""
+    let map<string, string> records = empty
+    let bool commands = false
+}
+
+fn option_names(Reader h, int item, bool opt) → list<string> ⇥ string {
+    mut list<string> flags ← []
+    if opt {
+        if h.atom(item, 4) ≢ "#nil" then flags.append(quoted("-" + h.atom(item, 4)))
+        if h.atom(item, 5) ≢ "#nil" then flags.append(quoted("--" + h.atom(item, 5)))
+        if flags.length() ≡ 0 then throw "missing option name"
+    }
+    elif h.atom(item, 4) ≡ "#true" then throw "sexp_cli_rest_unsupported"
+    return flags
+}
+
+fn field_spec(Reader h, int item) → string ⇥ string {
+    let _ ty ← h.atom(item, 3)
+    if ¬ ["int", "text", "bool"].contains(ty) then throw "sexp_cli_operand_type_unsupported"
+    let _ opt ← h.tag(item) ≡ "option"
+    let _ seed ← h.child(item, when opt then 8 else 7)
+    if h.tag(seed) ≡ "expr" then throw "sexp_cli_operand_default_unsupported"
+    let _ flags ← option_names(h, item, opt)
+    let _ flag ← when opt and h.atom(item, 9) ≡ "#true" then "#t" else "#f"
+    let _ required ← when ¬ opt and h.tag(seed) ≡ "#nil" then "#t" else "#f"
+    return "(§ § (§) § §)"(quoted(h.atom(item, 2)), ty, flags.join(" "), flag, required)
+}
+
+class Surface {
+    let string specs
+    let string keys
+}
+
+fn surface(Reader h, int root, int local) → Surface ⇥ string {
+    mut list<string> specs ← []
+    mut list<string> keys ← []
+    for from [h.child(root, 6), h.child(local, 8), h.child(root, 7), h.child(local, 9)] let group {
+        let _ fields ← h.kids(group)
+        for from fields[1 ‥ fields.length()] let field {
+            specs.append(field_spec(h, field))
+            keys.append(quoted(h.atom(field, 2)))
+        }
+    }
+    return Surface { specs ← specs.join(" "), keys ← keys.join(" ") }
+}
+
+fn command_name(Reader r, list<int> funcs, string prefix, string spelling) → string ⇥ string {
+    mut string name ← ""
+    for from funcs let f {
+        let _ symbol ← r.prop(f, "name")
+        if symbol ≢ "#nil" and r.symbol_name(symbol) ≡ quoted(spelling) {
+            if name ≢ "" then throw "ambiguous command"
+            name ← prefix + number_text(r.prop(f, "id"))
+        }
+    }
+    if name ≡ "" then throw "missing command"
+    return name
+}
+
+fn command_paths(Reader h, int cmd) → string ⇥ string {
+    let _ path ← h.kids(h.child(cmd, 1))
+    mut list<string> words ← []
+    for from path[1 ‥ path.length()] let item {
+        words.append(quoted(h.tag(item)))
+    }
+    mut list<string> paths ← ["(§)"(words.join(" "))]
+    let _ aliases ← h.kids(h.child(cmd, 6))
+    for from aliases[1 ‥ aliases.length()] let item {
+        mut list<string> parts ← []
+        for from h.tag(item).split("/") let part {
+            if part ≢ "" then parts.append(quoted(part))
+        }
+        if parts.length() ≻ 0 then paths.append("(§)"(parts.join(" ")))
+    }
+    return paths.join(" ")
+}
+
+fn cli_code(Reader h, Reader r, list<int> funcs, string prefix) → Plan ⇥ string {
+    let _ root ← h.tree.root
+    if h.tag(root) ≢ "artifact" or ¬ ["159", "160", "161"].contains(h.prop(root, "header")) then throw "unsupported HIR schema"
+    for from h.kids(root) let node {
+        if sexp.count(h.tree, node) ≻ 0 and h.tag(node) ≡ "cli" {
+            return plan_cli(h, r, funcs, prefix, node)
+        }
+    }
+    return Plan {}
+}
+
+fn plan_cli(Reader h, Reader r, list<int> funcs, string prefix, int node) → Plan ⇥ string {
+    let _ root ← surface(h, node, node)
+    let _ commands ← h.kids(h.child(node, 10))
+    let _ sub ← h.atom(node, 3) ≡ "subcommand"
+    if sub ≢ commands.length() ≻ 1 then throw "sexp_cli_mode_unsupported"
+    mut list<string> routes ← []
+    mut map<string, string> records ← empty
+    records["entry"] ← root.keys
+    for from commands[1 ‥ commands.length()] let cmd {
+        if h.tag(h.child(cmd, 2)) ≢ "#nil" then throw "sexp_cli_mounted_command_unsupported"
+        let _ name ← command_name(r, funcs, prefix, h.atom(cmd, 4))
+        let _ fields ← surface(h, node, cmd)
+        if h.atom(cmd, 5) ≢ "#nil" then records[name] ← fields.keys
+        routes.append("(list '(§) (lambda () (§)) '(§))"(command_paths(h, cmd), name, fields.specs))
+    }
+    let _ version ← when h.atom(node, 4) ≡ "#nil" then "#f" else quoted(h.atom(node, 4))
+    let _ prelude ← «(define tool §)↵(define version-text §)↵(define specs '(§))↵(define commands (list §))↵»(quoted(h.atom(node, 1)), version, root.specs, routes.join(" "))
+    return Plan { code ← prelude + parser_code(), records ← records, commands ← sub }
+}
+
+fn parser_code() → string {
+    return «(define parsed (make-hash))↵(define (bad msg) (eprintf "error: ~a\n" msg) (exit 2))↵(define (help)↵  (printf "Usage: ~a [OPTIONS]\n" tool)↵  (for ([s specs]) (displayln (string-join (third s) ", ")))↵  (for ([s commands]) (displayln (string-join (caar s) " ")))↵  (exit 0))↵(define (decode type raw)↵  (case type↵    [(int) (unless (regexp-match? #px"^[+-]?[0-9]+$" raw) (bad "expected integer"))↵           (define n (string->number raw))↵           (unless (<= -9223372036854775808 n 9223372036854775807) (bad "integer out of range")) n]↵    [(bool) (cond [(equal? raw "true") #t] [(equal? raw "false") #f] [else (bad "expected boolean")])]↵    [else raw]))↵(define (operands) (filter (lambda (s) (null? (third s))) specs))↵(define selected #f)↵(let parse ([args (vector->list (current-command-line-arguments))]↵            [pos (operands)] [options? #t])↵  (cond↵    [(null? args)↵     (when (and (pair? commands) (not selected)) (help))↵     (when (ormap fifth pos) (bad "missing operand"))]↵    [else↵    (define arg (car args))↵    (define tail (cdr args))↵    (cond↵      [(and options? (equal? arg "--")) (parse tail pos #f)]↵      [(and options? (member arg '("-h" "--help"))) (help)]↵      [(and options? version-text (equal? arg "--version")) (displayln version-text) (exit 0)]↵      [(and options? (string-prefix? arg "-"))↵       (define parts (regexp-match #px"^([^=]+)(?:=(.*))?$" arg))↵       (define spec (findf (lambda (s) (member (second parts) (third s))) specs))↵       (unless spec (bad (string-append "unknown option " arg)))↵       (define inline (third parts))↵       (define flag (fourth spec))↵       (when (and flag inline) (bad "flag takes no value"))↵       (define raw (or inline (and (pair? tail) (car tail))))↵       (unless (or raw flag) (bad "missing option value"))↵       (hash-set! parsed (first spec) (or flag (decode (second spec) raw)))↵       (parse (if (or flag inline) tail (cdr tail)) pos #t)]↵      [(and (pair? commands) (not selected))↵       (define choice (for*/first ([cmd commands] [path (first cmd)] #:when (list-prefix? path args)) (cons cmd path)))↵       (unless choice (bad "unknown command"))↵       (set! selected (second (car choice)))↵       (set! specs (third (car choice)))↵       (parse (drop args (length (cdr choice))) (operands) #t)]↵      [else↵       (when (null? pos) (bad "unexpected operand"))↵       (hash-set! parsed (caar pos) (decode (second (car pos)) arg))↵       (parse tail (cdr pos) options?)])]))↵»
+}
+
+fn read_file(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        throw "cannot read document"
+    }
+}
+
+fn module_list(value raw, bool local) → list<Module> ⇥ string {
+    let list<value> rows ↤ raw
+    mut list<Module> result ← []
+    for from rows let row {
+        let _ doc ← value.require_string(row, "document")
+        let _ path ← when local then value.require_string(row, "source") else ""
+        let map<string, value> edges ↤ value.get(row, "mir_links")
+        mut map<string, Link> links ← empty
+        for from edges.keys() let key {
+            let _ edge ← edges[key]
+            let int fid ↤ value.get(edge, "function")
+            let int def ↤ value.get(edge, "definition")
+            links[key] ← Link { document ← value.require_string(edge, "document"), function ← fid, definition ← def }
+        }
+        mut bool device ← false
+        if ¬ local {
+            let _ owner ← value.require_string(row, "provider")
+            let list<string> segments ↤ value.get(row, "module")
+            device ← owner ≡ "norma" and segments.length() ≡ 1 and segments[0] ≡ "console"
+        }
+        result.append(Module { document ← doc, source ← path, mir_links ← links, provider ← ¬ local, console_device ← device })
+    }
+    return result
+}
+
+fn load_package(string root) → Package ⇥ string {
+    let _ wire ← read_file(root + "/package.json")
+    let json doc ← json.parse(wire)
+    let value data ↤ doc
+    let int version ↤ value.get(data, "version")
+    return Package { version ← version, entry ← value.require_string(data, "entry"), modules ← module_list(value.get(data, "modules"), true), mir_providers ← module_list(value.get(data, "mir_providers"), false) }
+}
+
+class Graph {
+    let list<Module> modules
+    let int entry
+    let map<string, string> prefixes
+}
+
+fn graph(string input, bool package_mode) → Graph ⇥ string {
+    mut list<Module> modules ← []
+    mut int entry ← -1
+    if package_mode {
+        let _ pkg ← load_package(input)
+        if pkg.version ≢ 1 then throw "unsupported package schema"
+        for from pkg.modules let item {
+            if item.source ≡ pkg.entry {
+                if entry ≽ 0 then throw "duplicate entry"
+                entry ← modules.length()
+            }
+            modules.append(item)
+        }
+        for from pkg.mir_providers let item {
+            modules.append(item)
+        }
+        if entry ≺ 0 then throw "missing entry"
+    }
+    else {
+        modules.append(Module { document ← "stdin", mir_links ← empty })
+        entry ← 0
+    }
+
+    return Graph { modules ← modules, entry ← entry, prefixes ← module_prefixes(modules) }
+}
+
+fn module_prefixes(list<Module> modules) → map<string, string> ⇥ string {
+    mut map<string, string> prefixes ← empty
+    for exclusive modules.length() let i {
+        let _ file ← modules[i].document
+        if prefixes.has(file) or file.contains("/") or file.contains("\\") or file.contains("..") then throw "invalid module document"
+        prefixes[file] ← "m§f"(i)
+    }
+
+    return prefixes
+}
+
+fn read_unit(string doc, Module item, bool entry, map<string, string> prefixes) → Unit ⇥ string {
+    let _ r ← section(doc, "mir")
+    let _ root ← r.tree.root
+    if r.tag(root) ≢ "mir" or r.prop(root, "schema") ≢ "4" then throw "expected MIR schema 4"
+    for from ["types", "layouts", "metadata", "symbols"] let key {
+        if ¬ sexp.is_list(r.tree, r.val(root, key)) then throw "missing arena " + key
+    }
+    let _ funcs ← r.kids(r.val(r.val(root, "program"), "functions"))
+    let _ prefix ← prefixes[item.document]
+    mut map<string, string> links ← empty
+    for from item.mir_links.keys() let key {
+        let _ link ← item.mir_links[key]
+        if ¬ prefixes.has(link.document) or link.function ≺ 0 then throw "invalid MIR link"
+        links[key] ← "§§"(prefixes[link.document], link.function)
+    }
+    mut Plan plan ← Plan {}
+    if entry {
+        plan ← cli_code(section(doc, "hir"), r, funcs, prefix)
+    }
+    return Unit { r ← r, prefix ← prefix, functions ← funcs, links ← links, entry ← entry, plan ← plan }
+}
+
+fn validate_links(list<Module> modules, map<string, string> prefixes, map<string, string> definitions) → void ⇥ string {
+    for from modules let item {
+        for from item.mir_links.keys() let key {
+            let _ link ← item.mir_links[key]
+            let _ target ← "§§"(prefixes[link.document], link.function)
+            if ¬ definitions.has(target) or definitions[target] ≢ "§"(link.definition) then throw "unresolved MIR link"
+        }
+    }
+}
+
+fn required_providers(list<Module> modules, map<string, string> prefixes) → map<string, bool> {
+    mut map<string, bool> required ← empty
+    for from modules let item {
+        if ¬ item.provider {
+            for from item.mir_links.keys() let key {
+                let _ link ← item.mir_links[key]
+                if prefixes.has(link.document) then required["§§"(prefixes[link.document], link.function)] ← true
+            }
+        }
+    }
+    return required
+}
+
+fn render_function(Unit unit, Module item, int f, string name, bool required) → string ⇥ string {
+    if ¬ item.provider then return unit.render(f)
+    if ¬ required then return ""
+    if ¬ item.console_device then throw "unsupported provider"
+    return unit.console_sink(f, name)
+}
+
+fn translate(string input, bool package_mode) → string ⇥ string {
+    let _ package_graph ← graph(input, package_mode)
+    let _ modules ← package_graph.modules
+    let _ required ← required_providers(modules, package_graph.prefixes)
+    mut list<string> output ← [«#lang racket↵(define (show v) (cond [(boolean? v) (if v "true" "false")] [(or (number? v) (string? v)) (~a v)] [else (error 'format)]))↵(define (put obj path v)↵  (hash-set obj (car path)↵    (if (null? (cdr path)) v (put (hash-ref obj (car path)) (cdr path) v))))↵(define (checked-int v)↵  (unless (and (exact-integer? v) (<= -9223372036854775808 v 9223372036854775807))↵    (displayln "integer overflow" (current-error-port)) (exit 70))↵  v)»]
+    mut string start ← ""
+    mut map<string, string> definitions ← empty
+    for exclusive modules.length() let i {
+        let _ item ← modules[i]
+        let _ doc ← when package_mode then read_file("§/§"(input, item.document)) else input
+        let _ unit ← read_unit(doc, item, i ≡ package_graph.entry, package_graph.prefixes)
+        output.append(unit.plan.code)
+        let _ r ← unit.r
+        for from unit.functions let f {
+            let _ name ← unit.prefix + number_text(r.prop(f, "id"))
+            if definitions.has(name) then throw "duplicate function"
+            definitions[name] ← r.prop(f, "source")
+            if unit.entry and r.prop(f, "name") ≡ "#nil" {
+                if start ≢ "" then throw "multiple entries"
+                start ← when unit.plan.commands then "selected" else name
+            }
+            output.append(render_function(unit, item, f, name, required.has(name)))
+        }
+    }
+    validate_links(modules, package_graph.prefixes, definitions)
+    if start ≡ "" then throw "missing program entry"
+    output.append("(define status (car (§)))\n(exit (if (exact-integer? status) (modulo status 256) 0))\n"(start))
+    return output.join("\n")
+}
+
+main {
+    let _ args ← process.argv()
+    if args.length() ≡ 0 then process.exit_process(64)
+    if args[0] ≡ "capabilities" {
+        console.write_line(protocol.capabilities_json())
+        process.exit_process(0)
+    }
+    if ¬ ["emit", "build"].contains(args[0]) or args.length() ≻ 2 then process.exit_process(64)
+    do {
+        mut string input ← ""
+        mut bool package_mode ← false
+        if args.length() ≡ 2 and args[1] ≢ "-" {
+            package_mode ← fs.is_directory(args[1])
+            input ← when package_mode then args[1] else read_file(args[1])
+        }
+        else {
+            input ← protocol.read_all_stdin()
+        }
+        let _ result ← translate(input, package_mode)
+        console.write_partial(result)
+    }
+    catch err {
+        let _ message ← "§"(err)
+        let _ issue ← when message.starts_with("sexp_cli_") then message else "sexp_unsupported"
+        protocol.write_refusal("refusal", "unsupported", issue, "mir", message)
+        process.exit_process(2)
+    }
+}
