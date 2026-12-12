@@ -45,9 +45,14 @@ def capture(name, source, sibling=None, build=False):
         (src / "util.fab").write_text(sibling)
     directory = root / (name + "-bundle")
     action = ["build", "--out-dir", root] if build else ["emit", "--package"]
-    run(FABER, *action, "--target", "rktprobe", package,
+    dispatched = run(FABER, *action, "--target", "rktprobe", package,
         env=dict(env, CAPTURE=str(directory)))
     code = run(PLUGIN, "emit", directory).stdout
+    if build:
+        artifact = root / (name + ".rkt")
+        assert artifact.read_text() == code
+    else:
+        assert dispatched.stdout == code
     entry = (directory / "module-0.fab").read_text()
     if sibling is None and not json.loads((directory / "package.json").read_text())["mir_providers"]:
         assert run(PLUGIN, "emit", data=entry).stdout == code
@@ -75,7 +80,7 @@ if [ "$1" = capabilities ]; then
     echo "$CAPABILITIES"
 elif [ "$#" = 2 ]; then
     cp -R "$2" "$CAPTURE"
-    echo captured
+    exec "$PLUGIN" emit "$2"
 else
     exec "$PLUGIN" emit
 fi
@@ -184,10 +189,11 @@ main {
     console.out ⇇ "§\n"(c.n)
     private_change(copy c)
     c.increment()
+    console.out ⇇ "§1 -> §0\n"(10, 12)
     console.out ⇇ "n = §\n"(c.n)
 }
 ''')
-    assert execute(console, 0) == "1\n9\nn = 2\n"
+    assert execute(console, 0) == "1\n9\n12 -> 10\nn = 2\n"
     console_cli, _ = capture("consolecli", r'''import from "norma:console"
 @ cli { name = "tool" }
 @ option { binding = count, long = "count", type = int, coalesce = 2 }
@@ -201,4 +207,10 @@ main args args {
         single = run(FABER, "emit", "--target", "rktprobe", "-", data=cli, env=env)
         execute(single.stdout, 2)
         execute(single.stdout, 7, "--count=7")
+        source = root / "single.fab"
+        source.write_text(cli)
+        run(FABER, "build", "--target", "rktprobe", "--out-dir", root, source, env=env)
+        built = (root / "single.rkt").read_text()
+        execute(built, 2)
+        execute(built, 7, "--count=7")
     print("Racket execution and refusal tests passed")

@@ -321,11 +321,23 @@ class Unit {
         let int index ↤ raw ⊥ (-1)
         let _ template ← self.r.atom(self.r.val(self.r.tree.root, "symbols"), index)
         let _ pieces ← template.split("§")
-        if pieces.length() ≢ args.length() + 1 then throw "unsupported format template"
         mut list<string> parts ← [literal(pieces[0])]
-        for exclusive args.length() let i {
-            parts.append("(show §)"(self.operand(args[i])))
-            parts.append(literal(pieces[i + 1]))
+        mut int next_arg ← 0
+        for from pieces[1 ‥ pieces.length()] let piece {
+            mut string digits ← ""
+            for from piece let c {
+                if ¬ "0123456789".contains(c ↦ string) then break
+                digits ← digits + (c ↦ string)
+            }
+            mut int position ← next_arg
+            if digits ≡ "" then next_arg ← next_arg + 1
+            else {
+                let int explicit_index ↤ digits ⊥ (-1)
+                position ← explicit_index
+            }
+            if position ≺ 0 or position ≽ args.length() then throw "invalid format argument"
+            parts.append("(show §)"(self.operand(args[position])))
+            parts.append(literal(piece[digits.length() ‥ piece.length()]))
         }
         return "(string-append §)"(parts.join(" "))
     }
