@@ -9,7 +9,7 @@ import from "norma:console"
 
 @ public
 fn capabilities_json() → string {
-    return «{↵  "protocol_version": 1,↵  "target": "stablehlo",↵  "description": "Pure-Faber StableHLO MLIR emitter plugin consuming +++ sexp air",↵  "output_extension": "mlir",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["air"],↵  "schema_versions": {"air": 1}↵}»
+    return «{↵  "protocol_version": 1,↵  "target": "stablehlo",↵  "description": "Pure-Faber StableHLO MLIR emitter plugin consuming +++ sexp air",↵  "output_extension": "mlir",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "standalone_air": true,↵  "input_tiers": ["air"],↵  "schema_versions": {"air": 1}↵}»
 }
 
 @ public

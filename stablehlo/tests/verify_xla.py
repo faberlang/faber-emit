@@ -51,6 +51,16 @@ def verify(plugin):
     check(model, "normalize", [x, scale], x * scale / np.sqrt((x*x).mean(1, keepdims=True) + 1e-5))
     indices = np.array([2, 0], dtype=np.int32)
     check(model, "rows", [x, indices], x[indices])
+    check(model, "columns", [x, indices], x[:, indices])
+    # Faber requires an unsigned gather axis. Exercise signed spellings on
+    # direct plugin input and check the normalized dimension with XLA.
+    air = subprocess.check_output(["faber", "emit", "-t", "air", ROOT / "tests/numerics.fab"])
+    marker = b"indexed-gather v0 v1 (axis 1)"
+    assert air.count(marker) == 1
+    for axis in (b"-1", b"+1"):
+        signed = air.replace(marker, b"indexed-gather v0 v1 (axis " + axis + b")")
+        module = subprocess.check_output([plugin, "emit", "-"], input=signed).decode()
+        check(module, "columns", [x, indices], x[:, indices])
     logits = x + np.array([[1000], [-1000], [0]], dtype=np.float32)
     exp = np.exp(logits - logits.max(1, keepdims=True))
     probs = exp / exp.sum(1, keepdims=True)
@@ -62,6 +72,36 @@ def verify(plugin):
     check(control, "bounded", [np.float32(2), np.float32(6)], 4)
     check(control, "bounded", [np.float32(6), np.float32(2)], 2)
     check(control, "scale", [x, np.float32(-2)], -2*x)
+
+    indexed = emit(plugin, "indexed")
+    values = np.array([2, -1, 4, 3, -6, 2], dtype=np.float32)
+    check(indexed, "prefix", [values, np.float32(3)], np.cumsum(values) + 3)
+    columns = np.array([2, 1, 2], dtype=np.int32)
+    updates = np.arange(9, dtype=np.float32).reshape(3, 3)
+    destination = x.copy()
+    np.add.at(destination, (slice(None), columns), updates)
+    check(indexed, "add_columns", [x, columns, updates], destination)
+
+    learning = emit(plugin, "learning")
+    centered = x - x.mean(1, keepdims=True)
+    norm = centered / np.sqrt((centered**2).mean(1, keepdims=True) + 1e-5)
+    check(learning, "affine", [x, scale, scale[::-1].copy()], norm * scale + scale[::-1])
+    check(learning, "positive", [scale], np.maximum(scale, 0).sum())
+    classes = np.array([2, 0, 1], dtype=np.int32)
+    check(learning, "category", [logits, classes], -np.log(probs[np.arange(3), classes]).mean())
+    data = np.stack([logits, logits + 1], axis=2)
+    peak = data.max(1, keepdims=True)
+    check(learning, "partition", [data], peak[:, 0] + np.log(np.exp(data - peak).sum(1)))
+
+    rng = np.random.default_rng(123)
+    q = rng.standard_normal((2, 2, 3, 4), dtype=np.float32)
+    k, v = rng.standard_normal((2, 2, 3, 4), dtype=np.float32)
+    scores = np.einsum("hgtd,hsd->hgts", q, k) * 0.5
+    scores = np.where(np.tri(3, dtype=bool), scores, -np.inf)
+    p = np.exp(scores - scores.max(-1, keepdims=True))
+    p /= p.sum(-1, keepdims=True)
+    context = np.einsum("hgts,hsd->thgd", p, v).reshape(3, 16)
+    check(learning, "attention", [q, k, v], context)
 
     grad = emit(plugin, "backward")
     samples = np.arange(7, dtype=np.float32)

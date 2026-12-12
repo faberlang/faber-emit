@@ -31,3 +31,9 @@ fn objective(tf32[3, 4] data, tf32[3, 4] labels) → f32 {
 fn rows(tf32[3, 4] data, tensor<i32, [2]> indices) → tf32[2, 4] {
     return data.gather(axis 0, indices)
 }
+
+@ public
+@ faber { lane = "air" }
+fn columns(tf32[3, 4] data, tensor<i32, [2]> indices) → tf32[3, 2] {
+    return data.gather(axis 1, indices)
+}

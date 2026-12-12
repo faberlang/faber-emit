@@ -40,7 +40,7 @@ fi
 ''')
     alias.chmod(0o755)
     env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"])
-    for name in ("backward", "control", "numerics"):
+    for name in ("backward", "control", "indexed", "learning", "numerics"):
         source = ROOT / "tests" / (name + ".fab")
         air = run("faber", "emit", "-t", "air", source)
         expected = run("faber", "emit", "-t", "stablehlo", source)
