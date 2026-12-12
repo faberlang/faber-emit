@@ -1,0 +1,54 @@
+# Racket validation emitter
+
+`faber-emit-sexp` produces a single `#lang racket` module. This preview
+advertises protocol 1, HIR 161 and self-contained MIR 4. Saved bundles from
+HIR 159 and 160 are also accepted for testing. MIR 2 lacks the metadata
+needed for method calls and is rejected.
+
+## Build and verify
+
+Run from this directory with Faber, Python 3 and Racket on PATH.
+
+```sh
+faber build --target clif --out-dir target .
+python3 tests/verify.py
+```
+
+The suite uses a temporary target name to obtain real compiler documents
+without changing the installed target. It executes the generated programs
+and checks status codes, output and structured refusals. Set `FABER` to
+select the compiler. Set `TEST_SINGLE_MIR=1` to additionally exercise
+single-file plugin dispatch on compilers that offer MIR 4 for that route.
+
+## Direct use
+
+```sh
+target/faber-emit-sexp capabilities
+target/faber-emit-sexp emit < bundle.fab > program.rkt
+target/faber-emit-sexp emit package-directory > program.rkt
+racket program.rkt --help
+```
+
+The input is a compiler-generated bundle or a transport directory containing
+`package.json` and module documents. A source file or source package cannot
+be used directly. Compilers that reserve the target name `sexp` continue
+to use their built-in emitter.
+
+## Coverage
+
+- Integer arithmetic, comparisons, booleans, text literals, branches, loops,
+  direct calls, list construction, length, indexing, record updates and
+  method writeback through fields and list elements.
+- Module-local function and symbol identities. Each imported call uses
+  the package link's destination document, definition and function.
+  Console sinks use the linked provider's channel to select stdout or stderr.
+- Entry HIR supplies command names, aliases, option spellings and operand
+  types. Parsed values override only the initial argument record. MIR
+  supplies seeded defaults and the exit computation.
+- The supported CLI subset covers integer, boolean and text values,
+  flags, rest operands, subcommands, help and version. Help formatting is preliminary.
+- General collection operations, provider execution beyond console sinks, asynchronous functions, generators,
+  arbitrary fallible calls, mounted commands and the full
+  numeric and formatting vocabulary are outside this preview. Use trusted,
+  compiler-validated documents. The reader checks the structures it uses
+  and does not independently validate arbitrary IR.
