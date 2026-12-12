@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-# HIR 158 → WebAssembly 1.0 binary emitter targeting `runtime/core.mjs`.
+# HIR 159 → WebAssembly 1.0 binary emitter targeting `runtime/core.mjs`.
 
 import from "norma:sexp"
 

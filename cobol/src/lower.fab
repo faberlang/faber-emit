@@ -856,7 +856,10 @@ class Lower {
     }
 
     fn arm_literal_test(int lnode, bool negated) → string {
-        if hir.head_sym(self.ctx.tree, lnode) ≢ "int" {
+        # HIR 159 keeps non-plain spellings (`casu 0xFF`) as `(int-text <u64> "<text>")`; the value atom comes first either way.
+        let string ltag ← hir.head_sym(self.ctx.tree, lnode)
+
+        if ltag ≢ "int" and ltag ≢ "int-text" {
             self.u.fail_not_yet("match pattern other than an integer, a variant or a catch-all")
             return ""
         }

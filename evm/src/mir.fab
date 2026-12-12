@@ -313,8 +313,6 @@ fn peel_type(sexp.Tree htree, list<int> type_nodes, int ty_id) → int {
             return cur
         }
     }
-
-    return cur
 }
 
 # Resolve `(alias <def> <inner>)` wrappers only (without peeling `ref`).
@@ -343,8 +341,6 @@ fn resolve_alias(sexp.Tree htree, list<int> type_nodes, int ty_id) → int {
             return cur
         }
     }
-
-    return cur
 }
 
 # Return the DefId if `ty_id` (after peeling access markers/aliases) is `(struct (def ...))`, else `-1`.
