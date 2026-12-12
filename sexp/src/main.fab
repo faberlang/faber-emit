@@ -464,6 +464,13 @@ class Unit {
         if depth ≻ 16 then throw "recursive conversion"
         let _ tag ← self.r.tag(node)
         if tag ≡ "Bits" and self.r.tag(self.r.payload(node)) ≡ "B8" then return quoted("b8")
+        if tag ≡ "SizedNumeric" or tag ≡ "PolicyFloat" {
+            let _ width ← self.r.atom(self.r.child(node, 1), 2).lowercase()
+            if width ≡ "d64" then return quoted(width)
+            if ["f16", "f32", "f64"].contains(width) then return quoted("float")
+            if ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"].contains(width) then return quoted(width)
+            throw "unsupported numeric field width " + width
+        }
         if tag ≡ "Primitive" then return quoted(self.r.tag(self.r.payload(node)).lowercase())
         if ["Array", "Map", "Option"].contains(tag) {
             let _ raw ← when tag ≢ "Map" then self.r.tag(self.r.payload(node)) else self.r.atom(self.r.child(node, 1), 2)

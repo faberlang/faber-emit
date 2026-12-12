@@ -295,6 +295,37 @@ main {
 }
 ''')
     assert execute(conversions, 0) == "7,none\n0.12345678\n[0]\n"
+    numeric, _ = capture("division", r'''import from "norma:console"
+main {
+    let d64 one ← 1.0
+    let d64 three ← 3.0
+    console.out ⇇ "§\n"(one / three * three)
+    let float bad ← ∞
+    let d64 recovered ← bad ↦ d64 ⊥ 9.0
+    console.out ⇇ "§\n"(recovered)
+    let d64 trapped ← bad ↦ d64
+    console.out ⇇ "§\n"(trapped)
+}
+''')
+    program.write_text(numeric)
+    result = run("racket", program, status=70)
+    # Faber decimal division rounds to the larger operand scale.
+    assert result.stdout == "0.99999999\n9\n", result
+    assert "inf does not fit in `d64`" in result.stderr
+    record, _ = capture("sized", r'''import from "norma:console"
+@ json
+class Point {
+    mut i32 x
+    mut d64 amount
+    mut f64 ratio
+}
+main {
+    let json data ← { "x": 7, "amount": 2, "ratio": 1.5 }
+    let Point p ← data ↦ Point
+    console.out ⇇ "§,§,§\n"(p.x, p.amount, p.ratio)
+}
+''')
+    assert execute(record, 0) == "7,2,1.5\n"
     if os.environ.get("TEST_SINGLE_MIR"):
         single = run(FABER, "emit", "--target", "rktprobe", "-", data=cli, env=env)
         execute(single.stdout, 2)

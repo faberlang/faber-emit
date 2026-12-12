@@ -200,6 +200,11 @@ fn prelude() → string {
     lines.append("     (unless (hash? v) (raise 'invalid))")
     lines.append("     (for/hash ([(k x) v]) (values k (extract x elem strict?)))]")
     lines.append(«    ["value" (dynamic v)]»)
+    lines.append(«    ["d64" (decimal-store v "value")]»)
+    lines.append(«    [(regexp #px"^[iu](8|16|32|64)$")»)
+    lines.append(«     (define signed? (string-prefix? ty "i"))»)
+    lines.append("     (define limit (expt 2 (- (string->number (substring ty 1)) (if signed? 1 0))))")
+    lines.append("     (unless (and (exact-integer? v) (<= (if signed? (- limit) 0) v (sub1 limit))) (raise 'invalid)) v]")
     lines.append(«    ["int" (if (exact-integer? v) v (raise 'invalid))]»)
     lines.append(«    ["float" (if (real? v) (exact->inexact v) (raise 'invalid))]»)
     lines.append(«    ["string" (if (string? v) v (raise 'invalid))]»)
@@ -213,6 +218,7 @@ fn prelude() → string {
     lines.append(«                   (unless (regexp-match? #px"^[-+]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][-+]?[0-9]+)?$" v) (raise 'invalid))»)
     lines.append(«                   (define x (string->number (string-append "#e" v)))»)
     lines.append("                   (unless x (raise 'invalid)) (* 100000000 x)]")
+    lines.append("                  [(or (not (real? v)) (nan? v) (infinite? v)) (raise 'invalid)]")
     lines.append(«                  [(equal? source "d64") v]»)
     lines.append("                  [else (* 100000000 (inexact->exact v))]))")
     lines.append("  (define rounded (round n))")
@@ -221,6 +227,9 @@ fn prelude() → string {
     lines.append("(define (dec-n v) (if (decimal? v) (decimal-n v) v))")
     lines.append("(define (product a b)")
     lines.append("  (if (or (decimal? a) (decimal? b)) (decimal (/ (* (dec-n a) (dec-n b)) 100000000)) (* a b)))")
+
+    # Division rounds at the larger operand scale, unlike multiplication.
+    # One third times three therefore yields 0.99999999 at scale eight.
     lines.append("(define (decimal-div a b)")
     lines.append(«  (when (zero? b) (abort "decimal division failed"))»)
     lines.append("  (define scale (let loop ([s 1]) (if (and (integer? (* s a)) (integer? (* s b))) s (loop (* 10 s)))))")
