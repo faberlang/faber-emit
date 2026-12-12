@@ -51,6 +51,16 @@ def verify(plugin):
     check(model, "normalize", [x, scale], x * scale / np.sqrt((x*x).mean(1, keepdims=True) + 1e-5))
     indices = np.array([2, 0], dtype=np.int32)
     check(model, "rows", [x, indices], x[indices])
+    check(model, "columns", [x, indices], x[:, indices])
+    # Faber requires an unsigned gather axis. Exercise signed spellings on
+    # direct plugin input and check the normalized dimension with XLA.
+    air = subprocess.check_output(["faber", "emit", "-t", "air", ROOT / "tests/numerics.fab"])
+    marker = b"indexed-gather v0 v1 (axis 1)"
+    assert air.count(marker) == 1
+    for axis in (b"-1", b"+1"):
+        signed = air.replace(marker, b"indexed-gather v0 v1 (axis " + axis + b")")
+        module = subprocess.check_output([plugin, "emit", "-"], input=signed).decode()
+        check(module, "columns", [x, indices], x[:, indices])
     logits = x + np.array([[1000], [-1000], [0]], dtype=np.float32)
     exp = np.exp(logits - logits.max(1, keepdims=True))
     probs = exp / exp.sum(1, keepdims=True)

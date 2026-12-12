@@ -536,7 +536,7 @@ class Writer {
         mut list<string> slices ← shape(ty)
         slices[pos] ← "1"
         let _ sizes ← slices.join(", ")
-        return self.put(«"stablehlo.gather"(§, §) {dimension_numbers = #stablehlo.gather<offset_dims = [§], collapsed_slice_dims = [§], start_index_map = [§], index_vector_dim = 1>, indices_are_sorted = false, slice_sizes = array<i64: §>} : (§, §) -> §»(x, y, offset, axis, axis, sizes, ty, other, kind))
+        return self.put(«"stablehlo.gather"(§, §) {dimension_numbers = #stablehlo.gather<offset_dims = [§], collapsed_slice_dims = [§], start_index_map = [§], index_vector_dim = 1>, indices_are_sorted = false, slice_sizes = array<i64: §>} : (§, §) -> §»(x, y, offset, pos, pos, sizes, ty, other, kind))
     }
 
     fn ml(int expr, string op, string kind, list<string> a, list<string> t) → string ⇥ string {
