@@ -1,20 +1,23 @@
 # StableHLO emitter
 
 This pure-Faber plugin reads compiler-validated AIR schema 1 and writes a single
-MLIR module. It emits text only. Faber 1.36 still reserves the target name
-`stablehlo`, so use the plugin directly from this directory.
+MLIR module. Build the binary and add it to PATH from this directory.
 
 ```sh
 faber build . -o target
-target/faber-emit-stablehlo capabilities
-faber emit -t air tests/numerics.fab | target/faber-emit-stablehlo emit - > target/model.mlir
+export PATH="$PWD/target:$PATH"
+faber-emit-stablehlo capabilities
+faber targets | grep stablehlo
+faber emit -t stablehlo tests/numerics.fab > target/model.mlir
 python3 tests/verify.py
 ```
 
-The verifier builds a fresh binary and compares file input, stdin and plugin
-discovery against Faber 1.36's StableHLO output. A temporary alias changes
-only the advertised target name for discovery. The verifier also checks JSON
-refusals and empty stdout on failure.
+A target listing with `plugin=` confirms external dispatch. The aliases
+`tpu` and `xla` also emit text. Faber 1.36.0 reserves these names for its
+built-in emitter. The verifier uses a temporary alias to exercise discovery
+on both compiler versions and checks file input, stdin and discovery against
+pinned 1.36.0 output hashes. It also checks JSON refusals and empty stdout
+on failure.
 
 ## Preview coverage
 
@@ -22,7 +25,7 @@ refusals and empty stdout on failure.
 - Tensor arithmetic, scalar and bias broadcasting, matrix products, transposes,
   gathers, indexed scatter policies and rank-one scans.
 - Widened reductions, ReLU, GELU, softmax, affine layer normalization, RMS
-  normalization, causal and full grouped attention, dense and integer-label
+  normalization, rotary embeddings, causal and full grouped attention, dense and integer-label
   cross-entropy, log-sum-exp and generated backward functions.
 
 The plugin requests `standalone_air` for source dispatch. Compilers implementing
@@ -30,9 +33,9 @@ that profile reject host declarations and project structural records to tuples
 in lexical field order. With older compilers or direct AIR input, use AIR-only
 sources. The emitter cannot diagnose declarations omitted from its input.
 
-Preview limitations include rotary embeddings, some narrow floating-point
-operations and layouts outside the tested tensor shapes. Unsupported operations
-produce a JSON refusal.
+Direct `emit -` input must use materialized numeric types. Ordinary AIR
+inspection may retain exact expressions. Prefer compiler dispatch for source
+files. Unsupported operations produce a JSON refusal.
 
 ## Optional XLA CPU verification
 
