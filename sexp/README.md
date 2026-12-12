@@ -61,3 +61,8 @@ list views, maps, sparse tensor indexing and one-dimensional dense tensor
 operations. Decimal formatting uses exact scaled integers and ties-to-even
 rounding. The executable tests include a failing function with a projected
 mutable argument and a narrow floating-point overflow after a successful store.
+
+Decimal multiplication retains the exact product until a store or formatting
+operation. Division rounds to the larger operand scale. For example, dividing
+one by three at scale eight and multiplying by three gives 0.99999999.
+Non-finite input takes the conversion recovery when supplied.

@@ -75,7 +75,7 @@ class Reader {
 }
 
 fn quoted(string raw) → string {
-    return «"§"»(raw.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
+    return «"§"»(raw.replace("\\", "\\\\").replace(«"», «\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
 }
 
 # MIR stores source escapes in the symbol table. Decode once before quoting
@@ -168,6 +168,7 @@ fn collection_expr(string tag, list<string> parts) → string ⇥ string {
     let _ x ← parts[0]
     if tag ≡ "Append" then return "(set-seq-items! § (append (items §) (list §)))"(x, x, parts[1])
     if tag ≡ "Reverse" then return "(reverse (items §))"(x)
+    if tag ≡ "TensorFromFlat" then return "(list->vector (items §))"(parts[1])
     if tag ≡ "TensorCreate" then return "(make-vector (apply * (items §)) §)"(parts[2], parts[1])
     if tag ≡ "TensorShape" then return "(list (vector-length §))"(x)
     if tag ≡ "TensorSet" then return "(put § (items §) §)"(x, parts[1], parts[2])
@@ -192,7 +193,7 @@ fn operation(string op) → string ⇥ string {
     if op ≡ "Add" then return "+"
     if op ≡ "Sub" then return "-"
     if op ≡ "Shl" then return "arithmetic-shift"
-    if op ≡ "Mul" then return "*"
+    if op ≡ "Mul" then return "product"
     if op ≡ "Eq" then return "equal?"
     if op ≡ "Gt" then return ">"
     if op ≡ "Lt" then return "<"
@@ -280,7 +281,13 @@ class Unit {
         let _ body ← self.r.payload(id)
         let _ kind ← self.r.tag(id)
         if kind ≡ "Operand" then return self.operand(body)
+        if kind ≡ "Option" and self.r.tag(body) ≡ "Coalesce" {
+            let _ info ← self.r.payload(body)
+            return "(let ([v §]) (if (void? v) § v))"(self.operand(self.r.val(info, "value")), self.operand(self.r.val(info, "fallback")))
+        }
         if kind ≡ "Option" and self.r.tag(body) ≡ "Unwrap" then return "(unwrap §)"(self.operand(self.r.val(self.r.payload(body), "value")))
+        if kind ≡ "Unary" and self.r.prop(body, "op") ≡ "Not" then return "(not §)"(self.operand(self.r.val(body, "operand")))
+        if kind ≡ "Unary" and self.r.prop(body, "op") ≡ "IsNil" then return "(void? (raw §))"(self.operand(self.r.val(body, "operand")))
         if kind ≡ "Unary" and self.r.prop(body, "op") ≡ "Neg" then return "(neg §)"(self.operand(self.r.val(body, "operand")))
         if kind ≡ "Binary" {
             let _ lhs ← self.operand(self.r.val(body, "lhs"))
@@ -355,10 +362,30 @@ class Unit {
                 if values.length() ≡ 2 then values.append("1")
                 return self.store(dest, "(window § §)"(values.join(" "), inclusive))
             }
+            let _ ty ← self.semantic(self.r.val(agg, "ty"))
+            if self.r.tag(ty) ≡ "Array" {
+                let int index ↤ self.r.tag(self.r.payload(ty))
+                let _ item_ty ← self.r.child(self.r.val(self.r.val(self.r.tree.root, "types"), "types"), index)
+                if self.r.tag(item_ty) ≡ "Bits" and self.r.tag(self.r.payload(item_ty)) ≡ "B8" then return self.store(dest, "(bytes §)"(values.join(" ")))
+            }
             return self.store(dest, "(seq (list §))"(values.join(" ")))
         }
         if ¬ ["Record", "Struct", "EnumVariant"].contains(shape) or self.r.tag(fields) ≢ "Named" then throw "unsupported aggregate"
         mut list<string> items ← []
+        if shape ≡ "Struct" {
+            let _ def ← self.r.tag(self.r.payload(self.r.val(agg, "kind")))
+            let _ names ← self.r.val(self.r.val(self.r.tree.root, "metadata"), "display_names")
+            let _ class_name ← self.table(names, def)
+            let _ order ← self.table(self.r.val(self.r.val(self.r.tree.root, "metadata"), "struct_field_order"), def)
+            if order ≽ 0 {
+                mut list<string> keys ← []
+                for from self.r.kids(order) let key {
+                    keys.append(self.r.symbol_name(self.r.tag(key)))
+                }
+                items.append("'order (list §)"(keys.join(" ")))
+            }
+            if class_name ≽ 0 then items.append("'class " + quoted(self.r.tag(class_name)))
+        }
         if shape ≡ "EnumVariant" then items.append("'variant " + number_text(self.r.tag(self.r.payload(self.r.val(agg, "kind")))))
         for from self.r.kids(self.r.payload(fields)) let field {
             let _ key ← self.r.symbol_name(self.r.prop(field, "name"))
@@ -426,9 +453,104 @@ class Unit {
         return self.r.child(self.r.val(self.r.val(self.r.tree.root, "types"), "types"), index)
     }
 
+    fn table(int rows, string key) → int ⇥ string {
+        for from self.r.kids(rows) let row {
+            if self.r.atom(row, 0) ≡ key then return self.r.child(row, 1)
+        }
+        return -1
+    }
+
+    fn schema(int node, int depth) → string ⇥ string {
+        if depth ≻ 16 then throw "recursive conversion"
+        let _ tag ← self.r.tag(node)
+        if tag ≡ "Bits" and self.r.tag(self.r.payload(node)) ≡ "B8" then return quoted("b8")
+        if tag ≡ "SizedNumeric" or tag ≡ "PolicyFloat" {
+            let _ width ← self.r.atom(self.r.child(node, 1), 2).lowercase()
+            if width ≡ "d64" then return quoted(width)
+            if ["f16", "f32", "f64"].contains(width) then return quoted("float")
+            if ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"].contains(width) then return quoted(width)
+            throw "unsupported numeric field width " + width
+        }
+        if tag ≡ "Primitive" then return quoted(self.r.tag(self.r.payload(node)).lowercase())
+        if ["Array", "Map", "Option"].contains(tag) {
+            let _ raw ← when tag ≢ "Map" then self.r.tag(self.r.payload(node)) else self.r.atom(self.r.child(node, 1), 2)
+            let int idx ↤ raw
+            let _ types ← self.r.val(self.r.val(self.r.tree.root, "types"), "types")
+            return "(list '§ §)"(tag.lowercase(), self.schema(self.r.child(types, idx), depth + 1))
+        }
+        if tag ≡ "Struct" then return self.record_schema(self.r.tag(self.r.payload(node)), depth)
+        throw "unsupported field type " + tag
+    }
+
+    fn record_schema(string key, int depth) → string ⇥ string {
+        let _ meta ← self.r.val(self.r.tree.root, "metadata")
+        let _ name ← self.table(self.r.val(meta, "display_names"), key)
+        let _ fields ← self.table(self.r.val(meta, "struct_fields"), key)
+        let _ order ← self.table(self.r.val(meta, "struct_field_order"), key)
+        let _ wires ← self.table(self.r.val(meta, "json_struct_field_keys"), key)
+        if name ≺ 0 or fields ≺ 0 or order ≺ 0 then throw "missing record metadata"
+        mut list<string> rows ← []
+        for from self.r.kids(order) let item {
+            let _ id ← self.r.tag(item)
+            let _ label ← self.r.symbol_name(id)
+            mut string wire ← label
+            if wires ≽ 0 {
+                let _ mapped ← self.table(wires, id)
+                if mapped ≽ 0 then wire ← quoted(self.r.tag(mapped))
+            }
+            mut bool nullable ← false
+            for from ["nullable_struct_fields", "optional_struct_fields"] let attr {
+                let _ members ← self.table(self.r.val(meta, attr), key)
+                if members ≽ 0 and self.contains_id(members, id) then nullable ← true
+            }
+            let _ kind ← self.schema(self.semantic(self.table(fields, id)), depth + 1)
+            rows.append("(list § § § §)"(label, wire, kind, when nullable then "#t" else "#f"))
+        }
+        return "(list 'record § (list §))"(quoted(self.r.tag(name)), rows.join(" "))
+    }
+
+    fn contains_id(int members, string id) → bool ⇥ string {
+        for from self.r.kids(members) let item {
+            if self.r.tag(item) ≡ id then return true
+        }
+        return false
+    }
+
+    fn checked_conversion(int conv, int dest, string ty, string x) → string ⇥ string {
+        let _ source ← self.semantic(self.r.val(conv, "source_ty"))
+        let _ source_name ← when self.r.tag(source) ≡ "Primitive" then self.r.tag(self.r.payload(source)).lowercase() else self.r.tag(source)
+        let _ target ← self.semantic(self.r.val(conv, "target_ty"))
+        let _ fallback ← self.r.val(conv, "recovery")
+        let _ label ← when ty ≡ "array" then "list" else ty
+        mut string failure ← "(abort § 65)"(quoted("value to § conversion failed"(label)))
+        if ty ≡ "d64" {
+            let _ context ← self.store_site(self.r.val(conv, "store"))
+            failure ← «(abort (format "~a does not fit in `d64` (~a)" (show §) §))»(x, context)
+        }
+        if self.r.tag(fallback) ≢ "#nil" {
+            let _ block ← self.r.prop(conv, "recovery_block")
+            if block ≢ "#nil" then failure ← "(recover (step §))"(number_text(block))
+            else {
+                failure ← self.operand(fallback)
+                if ty ≡ "d64" and self.r.tag(fallback) ≡ "Constant" then failure ← "(decimal §)"(failure)
+            }
+        }
+        mut string expr ← ""
+        if ty ≡ "d64" {
+            let _ kind ← when self.r.tag(source) ≡ "SizedNumeric" then self.type_name(self.r.val(conv, "source_ty")) else source_name
+            expr ← "(decimal-store § §)"(x, quoted(kind))
+        }
+        else {
+            expr ← "(extract § § §)"(x, self.schema(target, 0), when source_name ≡ "json" then "#t" else "#f")
+        }
+        return self.store(dest, "(recovering (lambda () §) (lambda () §))"(expr, failure))
+    }
+
     fn type_name(int ty) → string ⇥ string {
         let _ target ← self.semantic(ty)
         let _ tag ← self.r.tag(target)
+        if tag ≡ "Struct" then return "record"
+        if tag ≡ "Map" then return "map"
         if tag ≡ "Array" then return "array"
         if tag ≡ "Tensor" then return "tensor"
         if tag ≡ "Primitive" then return self.r.tag(self.r.payload(target)).lowercase()
@@ -444,7 +566,8 @@ class Unit {
         if slot ≡ "#nil" then return quoted(kind.lowercase())
         let int index ↤ slot ⊥ (-1)
         let _ name ← self.r.atom(self.r.val(self.r.tree.root, "symbols"), index)
-        let _ label ← when kind ≡ "Declaration" then "declaration of" else kind.lowercase()
+        let _ fallback ← when kind ≡ "Assignment" then "assignment to" else kind.lowercase()
+        let _ label ← when kind ≡ "Declaration" then "declaration of" else fallback
         return quoted("§ `§`"(label, name))
     }
 
@@ -489,8 +612,15 @@ class Unit {
         if tag ≡ "TypeCheck" and args.length() ≡ 1 {
             let _ info ← self.r.payload(op)
             let _ ty ← self.semantic(self.r.val(info, "ty"))
-            if self.r.tag(ty) ≢ "Struct" then throw "unsupported type test"
-            let _ check ← "(equal? (hash-ref § 'variant #f) §)"(self.operand(args[0]), number_text(self.r.tag(self.r.payload(ty))))
+            if self.r.tag(ty) ≢ "Struct" {
+                let _ kind ← when self.r.tag(ty) ≡ "Primitive" then self.schema(ty, 0) else quoted(self.r.tag(ty).lowercase())
+                let _ test ← "(has-type § §)"(self.operand(args[0]), kind)
+                return self.store(dest, when self.r.prop(info, "positive") ≡ "#true" then test else "(not §)"(test))
+            }
+            let _ key ← self.r.tag(self.r.payload(ty))
+            let _ name ← self.table(self.r.val(self.r.val(self.r.tree.root, "metadata"), "display_names"), key)
+            let _ label ← when name ≽ 0 then quoted(self.r.tag(name)) else "#f"
+            let _ check ← "(matches-record § § §)"(self.operand(args[0]), number_text(key), label)
             return self.store(dest, when self.r.prop(info, "positive") ≡ "#true" then check else "(not §)"(check))
         }
         if tag ≡ "Assert" and args.length() ≡ 1 then return "(unless § (abort 'assertion))"(self.operand(args[0]))
@@ -509,6 +639,10 @@ class Unit {
                 let _ op_name ← when ty ≡ "inf" then "from-octets" else "to-octets"
                 return self.store(dest, "(§ § §)"(op_name, x, little))
             }
+            let _ src ← self.semantic(self.r.val(conv, "source_ty"))
+            let _ dynamic ← self.r.tag(src) ≡ "Primitive" and ["Json", "Value"].contains(self.r.tag(self.r.payload(src)))
+            if dynamic and ty ≡ "tensor" then throw "value to tensor has no carrier"
+            if ["array", "map", "record", "value", "d64"].contains(ty) or dynamic then return self.checked_conversion(conv, dest, ty, x)
             if self.r.tag(self.r.val(conv, "recovery")) ≢ "#nil" {
                 if ty ≢ "tensor" then throw "unsupported recovery"
                 let _ raw ← self.semantic(self.r.val(conv, "target_ty"))
@@ -904,6 +1038,10 @@ fn translate(string input, bool package_mode) → string ⇥ string {
         let _ item ← modules[i]
         let _ doc ← when package_mode then read_file("§/§"(input, item.document)) else input
         let _ unit ← read_unit(doc, item, i ≡ package_graph.entry, package_graph.prefixes)
+        if unit.entry {
+            let _ tokens ← unit.r.child(unit.r.val(unit.r.val(unit.r.tree.root, "metadata"), "display_tokens"), 0)
+            output.append("(define truth §) (define falsity §) (define missing §)"(quoted(unit.r.atom(tokens, 0)), quoted(unit.r.atom(tokens, 1)), quoted(unit.r.atom(tokens, 2))))
+        }
         output.append(unit.plan.code)
         let _ r ← unit.r
         for from unit.functions let f {

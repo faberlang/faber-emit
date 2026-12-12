@@ -277,6 +277,70 @@ main {{
 """)
         program.write_text(bad)
         assert "index out of bounds" in run("racket", program, status=70).stderr
+    conversions, _ = capture("conversions", r'''import from "norma:console"
+@ json
+class Point {
+    mut int x
+    mut int ∪ none y
+}
+main {
+    let json data ← { "x": 7 }
+    let Point p ← data ↦ Point
+    console.out ⇇ "§,§\n"(p.x, p.y)
+    let d64 amount ← "0.123456785" ↦ d64 ⊥ 9.0
+    console.out ⇇ "§\n"(amount)
+    let list<value> bad ← ["5"]
+    let list<int> nums ← bad ↦ list<int> ⊥ [0]
+    console.out ⇇ "§\n"(nums)
+}
+''')
+    assert execute(conversions, 0) == "7,none\n0.12345678\n[0]\n"
+    # Differential check against the Faber host engine. The decimal grammar
+    # specifies round-to-even division at max(lhs scale, rhs scale).
+    division, _ = capture("scales", r'''import from "norma:console"
+main {
+    let d64 one ← 1.0
+    let d64 three ← 3.0
+    let d64 stored ← one / three * three
+    console.out ⇇ "§\n"(stored)
+    console.out ⇇ "§\n"(one / three * three)
+    console.out ⇇ "§\n"((one / three) ¶ ".12")
+}
+''')
+    reference = run(FABER, "run", root / "scales").stdout
+    assert reference == "0.99999999\n0.99999999\n0.333333330000\n", reference
+    assert execute(division, 0) == reference
+    numeric, _ = capture("division", r'''import from "norma:console"
+main {
+    let d64 one ← 1.0
+    let d64 three ← 3.0
+    console.out ⇇ "§\n"(one / three * three)
+    let float bad ← ∞
+    let d64 recovered ← bad ↦ d64 ⊥ 9.0
+    console.out ⇇ "§\n"(recovered)
+    let d64 trapped ← bad ↦ d64
+    console.out ⇇ "§\n"(trapped)
+}
+''')
+    program.write_text(numeric)
+    result = run("racket", program, status=70)
+    # Faber decimal division rounds to the larger operand scale.
+    assert result.stdout == "0.99999999\n9\n", result
+    assert "inf does not fit in `d64`" in result.stderr
+    record, _ = capture("sized", r'''import from "norma:console"
+@ json
+class Point {
+    mut i32 x
+    mut d64 amount
+    mut f64 ratio
+}
+main {
+    let json data ← { "x": 7, "amount": 2, "ratio": 1.5 }
+    let Point p ← data ↦ Point
+    console.out ⇇ "§,§,§\n"(p.x, p.amount, p.ratio)
+}
+''')
+    assert execute(record, 0) == "7,2,1.5\n"
     if os.environ.get("TEST_SINGLE_MIR"):
         single = run(FABER, "emit", "--target", "rktprobe", "-", data=cli, env=env)
         execute(single.stdout, 2)
