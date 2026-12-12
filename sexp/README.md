@@ -37,7 +37,8 @@ to use their built-in emitter.
 ## Coverage
 
 - Integer arithmetic, comparisons, booleans, text literals, branches, loops,
-  direct calls, immutable record updates and owned method receivers.
+  direct calls, list construction, length, indexing, record updates and
+  method writeback through fields and list elements.
 - Module-local function and symbol identities. Each imported call uses
   the package link's destination document, definition and function.
   Console sinks use the linked provider's channel to select stdout or stderr.
@@ -45,9 +46,9 @@ to use their built-in emitter.
   types. Parsed values override only the initial argument record. MIR
   supplies seeded defaults and the exit computation.
 - The supported CLI subset covers integer, boolean and text values,
-  flags, subcommands, help and version. Help formatting is preliminary.
-- Collections, general provider execution, asynchronous functions, generators,
-  arbitrary fallible calls, mounted commands, rest arguments and the full
+  flags, rest operands, subcommands, help and version. Help formatting is preliminary.
+- General collection operations, provider execution beyond console sinks, asynchronous functions, generators,
+  arbitrary fallible calls, mounted commands and the full
   numeric and formatting vocabulary are outside this preview. Use trusted,
   compiler-validated documents. The reader checks the structures it uses
   and does not independently validate arbitrary IR.

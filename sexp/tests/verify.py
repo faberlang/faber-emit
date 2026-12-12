@@ -203,6 +203,29 @@ main args args {
 ''')
     assert execute(console_cli, 0) == "2\n"
     assert execute(console_cli, 0, "--count=7") == "7\n"
+    projected, _ = capture("projected", r'''import from "norma:console"
+class Cell {
+    mut int n = 0
+    fn increment() → void {
+        self.n ← self.n + 1
+    }
+}
+main {
+    mut list<Cell> cells ← [Cell {}, Cell {}]
+    cells[1].increment()
+    console.out ⇇ "§,§\n"(cells[0].n, cells[1].n)
+}
+''')
+    assert execute(projected, 0) == "0,1\n"
+    rest, _ = capture("rest", r'''import from "norma:console"
+@ cli { name = "items" }
+@ operand { type = int, binding = offset }
+@ operand { type = string, binding = words, rest = true }
+main args args {
+    console.out ⇇ "§:§:§\n"(args.offset, args.words.length(), args.words[1])
+}
+''')
+    assert execute(rest, 0, "-7", "one", "two") == "-7:2:two\n"
     if os.environ.get("TEST_SINGLE_MIR"):
         single = run(FABER, "emit", "--target", "rktprobe", "-", data=cli, env=env)
         execute(single.stdout, 2)

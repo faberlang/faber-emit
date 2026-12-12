@@ -195,8 +195,12 @@ class Unit {
     fn keys(int place) → list<string> ⇥ string {
         mut list<string> fields ← []
         for from self.r.kids(self.r.val(place, "projections")) let item {
-            if self.r.tag(item) ≢ "Field" then throw "unsupported projection"
-            fields.append(self.r.symbol_name(self.r.tag(self.r.payload(item))))
+            let _ kind ← self.r.tag(item)
+            if kind ≡ "Field" then fields.append(self.r.symbol_name(self.r.tag(self.r.payload(item))))
+            elif kind ≡ "Index" then fields.append(self.operand(self.r.payload(item)))
+            else {
+                throw "unsupported projection"
+            }
         }
         return fields
     }
@@ -220,7 +224,7 @@ class Unit {
         if kind ≡ "Place" {
             mut string expr ← self.base(self.r.val(inner, "base"))
             for from self.keys(inner) let key {
-                expr ← "(hash-ref § §)"(expr, key)
+                expr ← "(fetch § §)"(expr, key)
             }
             return expr
         }
@@ -287,6 +291,14 @@ class Unit {
         let _ agg ← self.r.val(body, "aggregate")
         let _ shape ← self.r.tag(self.r.val(agg, "kind"))
         let _ fields ← self.r.val(agg, "fields")
+        if shape ≡ "Array" and self.r.tag(fields) ≡ "Ordered" {
+            mut list<string> values ← []
+            for from self.r.kids(self.r.payload(fields)) let item {
+                if self.r.tag(item) ≢ "Operand" then throw "unsupported spread"
+                values.append(self.operand(self.r.payload(item)))
+            }
+            return self.store(dest, "(list §)"(values.join(" ")))
+        }
         if ¬ ["Record", "Struct"].contains(shape) or self.r.tag(fields) ≢ "Named" then throw "unsupported aggregate"
         mut list<string> items ← []
         for from self.r.kids(self.r.payload(fields)) let field {
@@ -348,6 +360,7 @@ class Unit {
         let _ tag ← self.r.tag(op)
         if tag ≡ "FormatString" then return self.store(dest, self.format_text(op, args))
         if args.length() ≢ 1 then throw "unsupported runtime arguments"
+        if tag ≡ "Collection" and self.r.tag(self.r.payload(op)) ≡ "Length" then return self.store(dest, "(size-of §)"(self.operand(args[0])))
         if tag ≡ "Panic" then return "(begin (displayln § (current-error-port)) (exit 70))"(self.operand(args[0]))
 
         # Immutable hashes already have value semantics.
@@ -481,7 +494,6 @@ fn option_names(Reader h, int item, bool opt) → list<string> ⇥ string {
         if h.atom(item, 5) ≢ "#nil" then flags.append(quoted("--" + h.atom(item, 5)))
         if flags.length() ≡ 0 then throw "missing option name"
     }
-    elif h.atom(item, 4) ≡ "#true" then throw "sexp_cli_rest_unsupported"
     return flags
 }
 
@@ -493,8 +505,9 @@ fn field_spec(Reader h, int item) → string ⇥ string {
     if h.tag(seed) ≡ "expr" then throw "sexp_cli_operand_default_unsupported"
     let _ flags ← option_names(h, item, opt)
     let _ flag ← when opt and h.atom(item, 9) ≡ "#true" then "#t" else "#f"
-    let _ required ← when ¬ opt and h.tag(seed) ≡ "#nil" then "#t" else "#f"
-    return "(§ § (§) § §)"(quoted(h.atom(item, 2)), ty, flags.join(" "), flag, required)
+    let _ rest ← when ¬ opt and h.atom(item, 4) ≡ "#true" then "#t" else "#f"
+    let _ required ← when flags.length() ≡ 0 and rest ≡ "#f" and h.tag(seed) ≡ "#nil" then "#t" else "#f"
+    return "(§ § (§) § § §)"(quoted(h.atom(item, 2)), ty, flags.join(" "), flag, required, rest)
 }
 
 class Surface {
@@ -578,7 +591,7 @@ fn plan_cli(Reader h, Reader r, list<int> funcs, string prefix, int node) → Pl
 }
 
 fn parser_code() → string {
-    return «(define parsed (make-hash))↵(define (bad msg) (eprintf "error: ~a\n" msg) (exit 2))↵(define (help)↵  (printf "Usage: ~a [OPTIONS]\n" tool)↵  (for ([s specs]) (displayln (string-join (third s) ", ")))↵  (for ([s commands]) (displayln (string-join (caar s) " ")))↵  (exit 0))↵(define (decode type raw)↵  (case type↵    [(int) (unless (regexp-match? #px"^[+-]?[0-9]+$" raw) (bad "expected integer"))↵           (define n (string->number raw))↵           (unless (<= -9223372036854775808 n 9223372036854775807) (bad "integer out of range")) n]↵    [(bool) (cond [(equal? raw "true") #t] [(equal? raw "false") #f] [else (bad "expected boolean")])]↵    [else raw]))↵(define (operands) (filter (lambda (s) (null? (third s))) specs))↵(define selected #f)↵(let parse ([args (vector->list (current-command-line-arguments))]↵            [pos (operands)] [options? #t])↵  (cond↵    [(null? args)↵     (when (and (pair? commands) (not selected)) (help))↵     (when (ormap fifth pos) (bad "missing operand"))]↵    [else↵    (define arg (car args))↵    (define tail (cdr args))↵    (cond↵      [(and options? (equal? arg "--")) (parse tail pos #f)]↵      [(and options? (member arg '("-h" "--help"))) (help)]↵      [(and options? version-text (equal? arg "--version")) (displayln version-text) (exit 0)]↵      [(and options? (string-prefix? arg "-"))↵       (define parts (regexp-match #px"^([^=]+)(?:=(.*))?$" arg))↵       (define spec (findf (lambda (s) (member (second parts) (third s))) specs))↵       (unless spec (bad (string-append "unknown option " arg)))↵       (define inline (third parts))↵       (define flag (fourth spec))↵       (when (and flag inline) (bad "flag takes no value"))↵       (define raw (or inline (and (pair? tail) (car tail))))↵       (unless (or raw flag) (bad "missing option value"))↵       (hash-set! parsed (first spec) (or flag (decode (second spec) raw)))↵       (parse (if (or flag inline) tail (cdr tail)) pos #t)]↵      [(and (pair? commands) (not selected))↵       (define choice (for*/first ([cmd commands] [path (first cmd)] #:when (list-prefix? path args)) (cons cmd path)))↵       (unless choice (bad "unknown command"))↵       (set! selected (second (car choice)))↵       (set! specs (third (car choice)))↵       (parse (drop args (length (cdr choice))) (operands) #t)]↵      [else↵       (when (null? pos) (bad "unexpected operand"))↵       (hash-set! parsed (caar pos) (decode (second (car pos)) arg))↵       (parse tail (cdr pos) options?)])]))↵»
+    return «(define parsed (make-hash))↵(define (bad msg) (eprintf "error: ~a\n" msg) (exit 2))↵(define (help)↵  (printf "Usage: ~a [OPTIONS]\n" tool)↵  (for ([s specs]) (displayln (string-join (third s) ", ")))↵  (for ([s commands]) (displayln (string-join (caar s) " ")))↵  (exit 0))↵(define (decode type raw)↵  (case type↵    [(int) (unless (regexp-match? #px"^[+-]?[0-9]+$" raw) (bad "expected integer"))↵           (define n (string->number raw))↵           (unless (<= -9223372036854775808 n 9223372036854775807) (bad "integer out of range")) n]↵    [(bool) (cond [(equal? raw "true") #t] [(equal? raw "false") #f] [else (bad "expected boolean")])]↵    [else raw]))↵(define (operands) (filter (lambda (s) (null? (third s))) specs))↵(define selected #f)↵(let parse ([args (vector->list (current-command-line-arguments))]↵            [pos (operands)] [options? #t])↵  (cond↵    [(null? args)↵     (when (and (pair? commands) (not selected)) (help))↵     (when (ormap fifth pos) (bad "missing operand"))]↵    [else↵    (define arg (car args))↵    (define tail (cdr args))↵    (cond↵      [(and options? (equal? arg "--")) (parse tail pos #f)]↵      [(and options? (member arg '("-h" "--help"))) (help)]↵      [(and options? version-text (equal? arg "--version")) (displayln version-text) (exit 0)]↵      [(and options? (string-prefix? arg "-") (not (and (pair? pos) (eq? (second (car pos)) 'int) (regexp-match? #px"^-[0-9]+$" arg))))↵       (define parts (regexp-match #px"^([^=]+)(?:=(.*))?$" arg))↵       (define spec (findf (lambda (s) (member (second parts) (third s))) specs))↵       (unless spec (bad (string-append "unknown option " arg)))↵       (define inline (third parts))↵       (define flag (fourth spec))↵       (when (and flag inline) (bad "flag takes no value"))↵       (define raw (or inline (and (pair? tail) (car tail))))↵       (unless (or raw flag) (bad "missing option value"))↵       (hash-set! parsed (first spec) (or flag (decode (second spec) raw)))↵       (parse (if (or flag inline) tail (cdr tail)) pos #t)]↵      [(and (pair? commands) (not selected))↵       (define choice (for*/first ([cmd commands] [path (first cmd)] #:when (list-prefix? path args)) (cons cmd path)))↵       (unless choice (bad "unknown command"))↵       (set! selected (second (car choice)))↵       (set! specs (third (car choice)))↵       (parse (drop args (length (cdr choice))) (operands) #t)]↵      [else↵       (when (null? pos) (bad "unexpected operand"))↵       (define val (decode (second (car pos)) arg))↵       (define rest? (sixth (car pos)))↵       (define key (caar pos))↵       (hash-set! parsed key (if rest? (append (hash-ref parsed key '()) (list val)) val))↵       (parse tail (if rest? pos (cdr pos)) options?)])]))↵»
 }
 
 fn read_file(string path) → string ⇥ string {
@@ -722,7 +735,7 @@ fn translate(string input, bool package_mode) → string ⇥ string {
     let _ package_graph ← graph(input, package_mode)
     let _ modules ← package_graph.modules
     let _ required ← required_providers(modules, package_graph.prefixes)
-    mut list<string> output ← [«#lang racket↵(define (show v) (cond [(boolean? v) (if v "true" "false")] [(or (number? v) (string? v)) (~a v)] [else (error 'format)]))↵(define (put obj path v)↵  (hash-set obj (car path)↵    (if (null? (cdr path)) v (put (hash-ref obj (car path)) (cdr path) v))))↵(define (checked-int v)↵  (unless (and (exact-integer? v) (<= -9223372036854775808 v 9223372036854775807))↵    (displayln "integer overflow" (current-error-port)) (exit 70))↵  v)»]
+    mut list<string> output ← [«#lang racket↵(define (show v) (cond [(boolean? v) (if v "true" "false")] [(or (number? v) (string? v)) (~a v)] [else (error 'format)]))↵(define (fetch obj k) (if (hash? obj) (hash-ref obj k) (list-ref obj k)))↵(define (size-of obj) (if (string? obj) (string-length obj) (length obj)))↵(define (put obj path v)↵  (define k (car path))↵  (define child (if (null? (cdr path)) v (put (fetch obj k) (cdr path) v)))↵  (if (hash? obj) (hash-set obj k child) (list-set obj k child)))↵(define (checked-int v)↵  (unless (and (exact-integer? v) (<= -9223372036854775808 v 9223372036854775807))↵    (displayln "integer overflow" (current-error-port)) (exit 70))↵  v)»]
     mut string start ← ""
     mut map<string, string> definitions ← empty
     for exclusive modules.length() let i {
