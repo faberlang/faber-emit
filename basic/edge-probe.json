@@ -1,4 +1,4 @@
 {
   "tier": "preview",
-  "fixture": "tests/fixtures/bool_print.fab"
+  "source": "main {\n    let int n \u2190 4217\n}\n"
 }
