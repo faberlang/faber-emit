@@ -2,7 +2,7 @@
 
 Official pure-Faber external emitter plugins (`faber-emit-<target>`) for the [Faber](https://github.com/faberlang/faber) compiler.
 
-Each top-level `<target>/` directory is a standalone pure-Faber package that consumes versioned `+++ sexp hir`, `+++ sexp mir`, or `+++ sexp air` documents via `norma:sexp` and `norma:emitter` — zero Rust crates, instant iteration via `fsh`, and native compilation via `faber build --target clif`.
+Each top-level `<target>/` directory is a standalone pure-Faber package that consumes versioned `+++ sexp hir`, `+++ sexp mir`, or `+++ sexp air` documents using `norma:sexp` — zero Rust crates, instant iteration via `fsh`, and native compilation via `faber build --target clif`.
 
 ## Layout
 

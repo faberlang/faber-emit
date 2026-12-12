@@ -28,3 +28,12 @@ This subset does not cover the complete AIR operation set. Examples outside
 it include record projection, scans, scatter and attention. Use AIR-only source
 files. A host entry point or host function can be omitted when Faber produces
 AIR, and the plugin cannot diagnose source declarations absent from its input.
+
+## Optional XLA CPU verification
+
+Run `uv run --python 3.12 --with jax==0.12.1 python tests/verify_xla.py`
+from this directory. The test builds the plugin, compiles its output on XLA
+CPU, and checks shapes, f32 types and values against NumPy. It exercises
+both conditional branches, large positive and negative logits, and both
+gradients with a non-unit seed. The gradient test adds a small MLIR entry
+point to unpack the tuple for PJRT.
