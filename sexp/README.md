@@ -1,6 +1,6 @@
 # Racket validation emitter
 
-`faber-emit-sexp` produces a single `#lang racket` module. This preview
+`faber-emit-sexp` produces a single `#lang racket` module. This plugin
 advertises protocol 1, HIR 161 and self-contained MIR 4. Saved bundles from
 HIR 159 and 160 are also accepted for testing. MIR 2 lacks the metadata
 needed for method calls and is rejected.
@@ -47,8 +47,17 @@ to use their built-in emitter.
   supplies seeded defaults and the exit computation.
 - The supported CLI subset covers integer, boolean and text values,
   flags, rest operands, subcommands, help and version. Help formatting is preliminary.
-- General collection operations, provider execution beyond console sinks, asynchronous functions, generators,
-  arbitrary fallible calls, mounted commands and the full
-  numeric and formatting vocabulary are outside this preview. Use trusted,
+- Advanced collection operations, provider execution beyond console sinks, asynchronous functions, generators,
+  mounted commands and the full
+  numeric and formatting vocabulary are outside the validated subset. Use trusted,
   compiler-validated documents. The reader checks the structures it uses
   and does not independently validate arbitrary IR.
+
+### Runtime checks
+
+The generated module checks index bounds and numeric stores, carries mutable
+arguments back to their callers on successful and failed calls, and implements
+list views, maps, sparse tensor indexing and one-dimensional dense tensor
+operations. Decimal formatting uses exact scaled integers and ties-to-even
+rounding. The executable tests include a failing function with a projected
+mutable argument and a narrow floating-point overflow after a successful store.

@@ -226,6 +226,42 @@ main args args {
 }
 ''')
     assert execute(rest, 0, "-7", "one", "two") == "-7:2:two\n"
+    mutation, _ = capture("writeback", r'''import from "norma:console"
+fn set(mut int n) → void {
+    n ← 8
+}
+fn fail_after_write(mut int n) → void ⇥ string {
+    n ← 13
+    throw "failure"
+}
+main {
+    mut list<int> values ← [0, 0]
+    set(mut values[0])
+    do {
+        fail_after_write(mut values[1])
+    }
+    catch reason {
+        console.out ⇇ "§ §\n"(reason, values)
+    }
+}
+''')
+    assert execute(mutation, 0) == "failure [8, 13]\n"
+    numbers, _ = capture("numbers", r'''import from "norma:console"
+main {
+    let d64 amount ← 12.345
+    console.out ⇇ "§\n"(amount ¶ ".3e")
+    let trapping<f16> high ← 65504.0
+    let trapping<f16> near ← high + 15.0
+    console.out ⇇ "§\n"(near ↦ f64)
+    let trapping<f16> over ← high + 16.0
+    console.out ⇇ "§\n"(over)
+}
+''')
+    program = root / "numbers.rkt"
+    program.write_text(numbers)
+    trapped = run("racket", program, status=70)
+    assert trapped.stdout == "1.234e1\n65504.0\n", trapped
+    assert "inf does not fit in `f16` (declaration of `over`)" in trapped.stderr
     if os.environ.get("TEST_SINGLE_MIR"):
         single = run(FABER, "emit", "--target", "rktprobe", "-", data=cli, env=env)
         execute(single.stdout, 2)
