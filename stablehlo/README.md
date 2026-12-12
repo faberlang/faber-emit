@@ -19,15 +19,20 @@ refusals and empty stdout on failure.
 ## Preview coverage
 
 - Scalar arithmetic, comparisons, conditional regions, calls, tuple construction and returns.
-- Elementwise tensor operations, scalar broadcasts, matrix products and
-  rank-two gathers with a vector of indices.
-- f32 sum and mean with f64 accumulation, last-axis softmax and RMS normalization,
-  dense cross-entropy and the weighted mean backward program in the tests.
+- Tensor arithmetic, scalar and bias broadcasting, matrix products, transposes,
+  gathers, indexed scatter policies and rank-one scans.
+- Widened reductions, ReLU, GELU, softmax, affine layer normalization, RMS
+  normalization, causal and full grouped attention, dense and integer-label
+  cross-entropy, log-sum-exp and generated backward functions.
 
-This subset does not cover the complete AIR operation set. Examples outside
-it include record projection, scans, scatter and attention. Use AIR-only source
-files. A host entry point or host function can be omitted when Faber produces
-AIR, and the plugin cannot diagnose source declarations absent from its input.
+The plugin requests `standalone_air` for source dispatch. Compilers implementing
+that profile reject host declarations and project structural records to tuples
+in lexical field order. With older compilers or direct AIR input, use AIR-only
+sources. The emitter cannot diagnose declarations omitted from its input.
+
+Preview limitations include rotary embeddings, some narrow floating-point
+operations and layouts outside the tested tensor shapes. Unsupported operations
+produce a JSON refusal.
 
 ## Optional XLA CPU verification
 

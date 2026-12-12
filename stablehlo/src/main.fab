@@ -167,9 +167,47 @@ fn translate(sexp.Tree tree) → string ⇥ string {
 }
 
 fn check_attribute(string op, string key) → void ⇥ string {
-    if op ≡ "indexed-gather" and key ≡ "axis" then return
-    if op ≡ "rms-norm" and (key ≡ "axis" or key ≡ "epsilon-bits") then return
+    if key ≡ "axis" and ["indexed-gather", "indexed-scatter", "rms-norm", "layer-norm", "log-sum-exp", "log-sum-exp-vjp", "sum-axis", "concat", "slice-axis"].contains(op) then return
+    if op ≡ "indexed-scatter" and key ≡ "policy" then return
+    if op ≡ "layer-norm" and ["epsilon-bits", "gamma", "beta"].contains(key) then return
+    if op ≡ "rms-norm" and ["epsilon-bits", "epsilon-operand"].contains(key) then return
+    if op ≡ "batched-attention" and ["policy", "kv-heads", "q-per-kv", "seq", "head-dim", "hidden"].contains(key) then return
+    if ["scan:combine", "permute:axes", "slice-axis:index"].contains("§:§"(op, key)) then return
     throw "unsupported attribute for " + op
+}
+
+fn scatter_name(string policy) → string ⇥ string {
+    if policy ≡ "sum" then return "add"
+    if policy ≡ "product" then return "multiply"
+    if policy ≡ "max" then return "maximum"
+    if policy ≡ "min" then return "minimum"
+    throw "unsupported scatter policy"
+}
+
+fn axis_index(string raw, int rank) → int ⇥ string {
+    let _ cleaned ← raw.replace("+", "")
+    let int axis ↤ cleaned ⊥ (-999)
+    let _ n ← when axis ≺ 0 then rank + axis else axis
+    if n ≺ 0 or n ≽ rank then throw "axis out of bounds"
+    return n
+}
+
+fn except_axis(list<string> items, int axis) → list<string> {
+    mut list<string> result ← []
+    for exclusive items.length() let i {
+        if i ≢ axis then result.append(items[i])
+    }
+    return result
+}
+
+fn other_axes(int rank, int axis) → string {
+    return except_axis(dimensions(rank).split(", "), axis).join(", ")
+}
+
+fn element(string ty) → string ⇥ string {
+    if ¬ ty.starts_with("tensor<") then throw "expected shaped type"
+    let _ parts ← ty[7 ‥ ty.length() - 1].split("x")
+    return parts[parts.length() - 1]
 }
 
 class Writer {
@@ -267,6 +305,14 @@ class Writer {
     fn lower(int expr, string kind) → string ⇥ string {
         let _ r ← self.reader
         let _ tag ← r.atom(expr, 0)
+        if tag ≡ "unit" then return self.put(«"stablehlo.tuple"() : () -> tuple<>»)
+        if tag ≡ "field-proj" {
+            let _ key ← r.atom(expr, 1)
+            let _ raw ← r.prop(expr, "field-index")
+            let int idx ↤ raw ⊥ (-1)
+            if idx ≺ 0 or ¬ self.names.has(key) then throw "invalid tuple projection"
+            return self.put(«"stablehlo.get_tuple_element"(§) <{index = § : i32}> : (§) -> §»(self.names[key], idx, self.kinds[key], kind))
+        }
         if tag ≡ "literal" then return self.literal(expr, kind)
         if tag ≡ "if" then return self.conditional(expr, kind)
         if tag ≡ "block" then return self.block_result(expr, kind)
@@ -280,8 +326,8 @@ class Writer {
 
     fn operands(int expr, string tag, string kind) → string ⇥ string {
         let _ r ← self.reader
-        let bool packed ← tag ≡ "tuple"
-        if ¬ ["tuple", "tensor", "binary", "unary", "call"].contains(tag) then throw "unsupported AIR expression " + tag
+        let bool packed ← ["tuple", "array"].contains(tag)
+        if ¬ ["array", "tuple", "tensor", "binary", "unary", "call"].contains(tag) then throw "unsupported AIR expression " + tag
         let _ op ← when packed or tag ≡ "call" then tag else r.atom(expr, 1)
         let int start ← when packed then 1 else 2
         mut list<string> args ← []
@@ -298,6 +344,7 @@ class Writer {
             args.append(self.names[key])
             tys.append(self.kinds[key])
         }
+        if tag ≡ "array" then return self.vector_literal(args, tys, kind)
         if tag ≡ "call" {
             let _ key ← r.prop(expr, "def")
             if ¬ self.symbols.has(key) then throw "unknown callee"
@@ -348,21 +395,35 @@ class Writer {
         let bool packed ← op ≡ "tuple"
         if packed then return self.put(«"stablehlo.tuple"(§) : (§) -> §»(args.join(", "), tys.join(", "), kind))
         if args.length() ≡ 0 then throw "missing operands"
+        if ["batched-attention", "layer-norm", "log-sum-exp", "log-sum-exp-vjp", "cross-entropy-integer", "cross-entropy-integer-vjp"].contains(op) then return self.ml(expr, op, kind, args, tys)
+        if ["select", "indexed-scatter", "scan", "transpose", "permute", "reshape", "cast", "detach", "concat", "slice-axis"].contains(op) then return self.structural(expr, op, kind, args, tys)
         let _ x ← args[0]
         let _ ty ← tys[0]
         if args.length() ≡ 1 {
+            if op ≡ "relu" {
+                if element(ty) ≢ "f32" then throw "expected f32 relu"
+                let _ zero ← self.constant("0x00000000", ty)
+                return self.binary("maximum", x, zero, ty)
+            }
             if op ≡ "softmax" then return self.softmax(x, ty)
-            if op ≡ "mean" or op ≡ "sum" then return self.aggregate(x, ty, kind, op)
-            if ty ≡ kind then return self.unary(operation(op, 1), x, kind)
+            if ["mean", "sum", "max", "min", "sum-axis"].contains(op) then return self.aggregate(expr, x, ty, kind, op)
+            if op ≡ "gelu" then return self.gelu(x, ty)
+            return self.same_type_unary(op, x, ty, kind)
         }
         if args.length() ≢ 2 then throw "wrong arity for " + op
         return self.pair(expr, op, kind, x, ty, args[1], tys[1])
     }
 
+    fn same_type_unary(string op, string x, string ty, string kind) → string ⇥ string {
+        if ty ≢ kind then throw "invalid unary type"
+        return self.unary(operation(op, 1), x, kind)
+    }
+
     fn pair(int expr, string op, string kind, string x, string ty, string y, string other) → string ⇥ string {
         let _ r ← self.reader
         if op ≡ "matmul" then return self.dot(x, ty, y, other, kind)
-        if op ≡ "fill" then return self.broadcast(y, other, kind, "")
+        if op ≡ "fill" then return self.fill(y, other, kind)
+        if op ≡ "gather" then return self.gather("0", x, ty, y, other, kind)
         if op ≡ "indexed-gather" then return self.gather(r.prop(expr, "axis"), x, ty, y, other, kind)
         if op ≡ "rms-norm" {
             let _ axis ← r.prop(expr, "axis")
@@ -383,11 +444,11 @@ class Writer {
     }
 
     fn elementwise(string op, string x, string ty, string y, string other, string kind) → string ⇥ string {
-        if ["eq", "ne", "lt", "le", "gt", "ge"].contains(op) and ty ≡ other {
-            mut string mode ← "SIGNED"
-            if ty.contains("f") then mode ← "FLOAT"
-            if ty.contains("ui") then mode ← "UNSIGNED"
-            return self.put(«"stablehlo.compare"(§, §) <{comparison_direction = #stablehlo<comparison_direction §>, compare_type = #stablehlo<comparison_type §>}> : (§, §) -> §»(x, y, op.uppercase(), mode, ty, other, kind))
+        if ["eq", "not-eq", "lt", "lt-eq", "gt", "gt-eq", "ge"].contains(op) {
+            let _ common ← when shape(ty).length() ≡ 0 then other else ty
+            let _ lhs ← self.expand(x, ty, common)
+            let _ rhs ← self.expand(y, other, common)
+            return self.compare(op, lhs, rhs, common, kind)
         }
         let _ name ← operation(op, 2)
         let _ lhs ← self.expand(x, ty, kind)
@@ -395,25 +456,323 @@ class Writer {
         return self.binary(name, lhs, rhs, kind)
     }
 
+    fn compare(string op, string x, string y, string ty, string kind) → string {
+        let _ direction ← op.replace("not-eq", "ne").replace("lt-eq", "le").replace("gt-eq", "ge").uppercase()
+        mut string mode ← "SIGNED"
+        if ty.contains("f") then mode ← "FLOAT"
+        if ty.contains("ui") then mode ← "UNSIGNED"
+        return self.put(«"stablehlo.compare"(§, §) <{comparison_direction = #stablehlo<comparison_direction §>, compare_type = #stablehlo<comparison_type §>}> : (§, §) -> §»(x, y, direction, mode, ty, ty, kind))
+    }
+
     fn expand(string arg, string ty, string kind) → string ⇥ string {
         if ty ≡ kind then return arg
-        if shape(ty).length() ≢ 0 or ¬ kind.ends_with("x" + ty[7 ‥ ty.length()]) then throw "unsupported broadcast"
+        let _ dims ← shape(ty)
+        let _ target ← shape(kind)
+        if dims.length() ≡ 1 and target.length() ≡ 2 and dims[0] ≡ target[1] and element(ty) ≡ element(kind) then return self.broadcast(arg, ty, kind, "1")
+        if dims.length() ≢ 0 or ¬ kind.ends_with("x" + ty[7 ‥ ty.length()]) then throw "unsupported broadcast"
         return self.broadcast(arg, ty, kind, "")
+    }
+
+    fn vector_literal(list<string> args, list<string> tys, string kind) → string ⇥ string {
+        if args.length() ≡ 0 then throw "empty tensor literal"
+        let _ slice_ty ← tensor_type(["1"], element(kind))
+        mut list<string> parts ← []
+        mut list<string> types ← []
+        for exclusive args.length() let i {
+            parts.append(self.put("stablehlo.reshape § : (§) -> §"(args[i], tys[i], slice_ty)))
+            types.append(slice_ty)
+        }
+        return self.put(«"stablehlo.concatenate"(§) <{dimension = 0 : i64}> : (§) -> §»(parts.join(", "), types.join(", "), kind))
     }
 
     fn dot(string x, string ty, string y, string other, string kind) → string ⇥ string {
         let _ left ← shape(ty)
         let _ right ← shape(other)
-        if left.length() ≢ 2 or right.length() ≢ 2 or left[1] ≢ right[0] then throw "expected compatible matrices"
-        return self.put(«"stablehlo.dot_general"(§, §) <{dot_dimension_numbers = #stablehlo.dot<lhs_batching_dimensions = [], rhs_batching_dimensions = [], lhs_contracting_dimensions = [1], rhs_contracting_dimensions = [0]>}> : (§, §) -> §»(x, y, ty, other, kind))
+        let _ rank ← left.length()
+        let _ count ← right.length()
+        if ¬ [2, 3, 4].contains(rank) or count ≺ 1 or count ≻ rank then throw "invalid matmul rank"
+        let _ depth ← rank - 2
+        if depth ≻ 0 and count ≡ 1 then throw "unsupported batched vector"
+        let _ contract ← when count ≡ 1 then 0 else count - 2
+        if left[rank - 1] ≢ right[contract] then throw "incompatible matrices"
+        let _ batch ← dimensions(depth)
+        mut string rhs ← y
+        mut string rhs_ty ← other
+        if count ≺ rank and count ≻ 1 {
+            mut list<string> target ← left[0 ‥ depth]
+            target.append(right[count - 2])
+            target.append(right[count - 1])
+            rhs_ty ← tensor_type(target, element(other))
+            mut list<string> layout ← []
+            for exclusive count let i {
+                let _ axis ← when i ≺ contract then i else i + rank - count
+                layout.append("§"(axis))
+            }
+            rhs ← self.broadcast(y, other, rhs_ty, layout.join(", "))
+        }
+        return self.put(«"stablehlo.dot_general"(§, §) <{dot_dimension_numbers = #stablehlo.dot<lhs_batching_dimensions = [§], rhs_batching_dimensions = [§], lhs_contracting_dimensions = [§], rhs_contracting_dimensions = [§]>}> : (§, §) -> §»(x, rhs, batch, batch, rank - 1, depth, ty, rhs_ty, kind))
+    }
+
+    fn fill(string y, string ty, string kind) → string ⇥ string {
+        if ty ≡ kind then return y
+        let _ dims ← shape(ty)
+        let _ target ← shape(kind)
+        if dims.length() ≼ target.length() and dims ≡ target[0 ‥ dims.length()] then return self.broadcast(y, ty, kind, dimensions(dims.length()))
+        let _ size_in ← volume(dims)
+        let _ size_out ← volume(target)
+        if size_in ≡ 0 or size_out % size_in ≢ 0 then throw "invalid tile shape"
+        let _ flat_ty ← tensor_type(["§"(size_in)], element(ty))
+        let _ tiled_ty ← tensor_type(["§"(size_out / size_in), "§"(size_in)], element(ty))
+        let _ flat ← self.put(«"stablehlo.reshape"(§) : (§) -> §»(y, ty, flat_ty))
+        let _ tiled ← self.broadcast(flat, flat_ty, tiled_ty, "1")
+        return self.put(«"stablehlo.reshape"(§) : (§) -> §»(tiled, tiled_ty, kind))
     }
 
     fn gather(string axis, string x, string ty, string y, string other, string kind) → string ⇥ string {
         let _ dims ← shape(ty)
-        if dims.length() ≢ 2 or shape(other).length() ≢ 1 or (axis ≢ "0" and axis ≢ "1") then throw "unsupported gather shape"
-        let _ offset ← when axis ≡ "0" then "1" else "0"
-        let _ sizes ← when axis ≡ "0" then "1, §"(dims[1]) else "§, 1"(dims[0])
+        if shape(other).length() ≢ 1 then throw "expected vector indices"
+        let _ pos ← axis_index(axis, dims.length())
+        let _ offset ← other_axes(dims.length(), pos)
+        mut list<string> slices ← shape(ty)
+        slices[pos] ← "1"
+        let _ sizes ← slices.join(", ")
         return self.put(«"stablehlo.gather"(§, §) {dimension_numbers = #stablehlo.gather<offset_dims = [§], collapsed_slice_dims = [§], start_index_map = [§], index_vector_dim = 1>, indices_are_sorted = false, slice_sizes = array<i64: §>} : (§, §) -> §»(x, y, offset, axis, axis, sizes, ty, other, kind))
+    }
+
+    fn ml(int expr, string op, string kind, list<string> a, list<string> t) → string ⇥ string {
+        let _ dims ← shape(t[0])
+        if ¬ t[0].ends_with("xf32>") then throw "expected f32 operands"
+        if op ≡ "batched-attention" then return self.attention(expr, a, t, kind)
+        if op.starts_with("cross-entropy-integer") then return self.sparse_loss(op, a, t, dims)
+        let _ axis ← axis_index(self.reader.prop(expr, "axis"), dims.length())
+        if op ≡ "layer-norm" then return self.layer(expr, a, t, dims, axis)
+        if op ≡ "log-sum-exp" then return self.normalized(a[0], t[0], axis, true)
+        if a.length() ≢ 2 then throw "missing gradient"
+        let _ probs ← self.normalized(a[0], t[0], axis, false)
+        let _ seed ← self.broadcast(a[1], t[1], kind, other_axes(dims.length(), axis))
+        return self.binary("multiply", seed, probs, kind)
+    }
+
+    fn layer(int expr, list<string> a, list<string> t, list<string> dims, int axis) → string ⇥ string {
+        let _ r ← self.reader
+        let _ ty ← t[0]
+        let _ reduced ← tensor_type(except_axis(dims, axis), "f32")
+        let _ axes ← other_axes(dims.length(), axis)
+        let _ scalar ← "tensor<f32>"
+        let _ total ← self.reduce_axes(a[0], ty, reduced, "§"(axis), false)
+        let int size_n ↤ dims[axis] ⊥ 0
+        if size_n ≼ 0 then throw "empty layer normalization"
+        let _ count ← self.constant(float_text(size_n ↦ f64, scalar), scalar)
+        let _ divisor ← self.broadcast(count, scalar, reduced, "")
+        let _ avg ← self.binary("divide", total, divisor, reduced)
+        let _ mean ← self.broadcast(avg, reduced, ty, axes)
+        let _ delta ← self.binary("subtract", a[0], mean, ty)
+        let _ square ← self.binary("multiply", delta, delta, ty)
+        let _ squares ← self.reduce_axes(square, ty, reduced, "§"(axis), false)
+        let _ variance ← self.binary("divide", squares, divisor, reduced)
+        let _ raw ← r.prop(expr, "epsilon-bits")
+        let u64 bits
+        do {
+            bits ↤ raw
+        }
+        catch err {
+            let _ ? ← err
+            throw "invalid epsilon"
+        }
+        let f64 epsilon ↤ bits ↦ b64
+        let _ eps ← self.constant(float_text(epsilon, scalar), scalar)
+        let _ bias ← self.broadcast(eps, scalar, reduced, "")
+        let _ adjusted ← self.binary("add", variance, bias, reduced)
+        let _ inv ← self.unary("rsqrt", adjusted, reduced)
+        let _ factor ← self.broadcast(inv, reduced, ty, axes)
+        mut string result ← self.binary("multiply", delta, factor, ty)
+        mut int pos ← 1
+        for from ["gamma", "beta"] let key {
+            if r.prop(expr, key) ≡ "true" {
+                if pos ≽ a.length() then throw "missing affine parameter"
+                let _ param ← self.broadcast(a[pos], t[pos], ty, "§"(axis))
+                let _ op ← when key ≡ "gamma" then "multiply" else "add"
+                result ← self.binary(op, result, param, ty)
+                pos ↑
+            }
+        }
+        if pos ≢ a.length() then throw "extra affine parameter"
+        return result
+    }
+
+    fn choose(string mask, string yes, string no, string cond_ty, string ty) → string {
+        return self.put(«"stablehlo.select"(§, §, §) : (§, §, §) -> §»(mask, yes, no, cond_ty, ty, ty, ty))
+    }
+
+    fn iota(int axis, string ty) → string {
+        return self.put(«"stablehlo.iota"() <{iota_dimension = § : i64}> : () -> §»(axis, ty))
+    }
+
+    fn label_mask(string ids, string ty, list<string> dims) → string {
+        let _ index_ty ← tensor_type(dims, "i64")
+        let _ labels_ty ← tensor_type([dims[0]], "i64")
+        mut string labels ← ids
+        if ty ≢ labels_ty then labels ← self.put("stablehlo.convert § : (§) -> §"(ids, ty, labels_ty))
+        let _ tiled ← self.broadcast(labels, labels_ty, index_ty, "0")
+        let _ positions ← self.iota(1, index_ty)
+        return self.compare("eq", positions, tiled, index_ty, tensor_type(dims, "i1"))
+    }
+
+    fn sparse_loss(string op, list<string> a, list<string> t, list<string> dims) → string ⇥ string {
+        if dims.length() ≢ 2 or a.length() ≺ 2 then throw "expected a matrix and class indices"
+        let int batch ↤ dims[0] ⊥ 0
+        if batch ≼ 0 then throw "empty batch"
+        let _ scalar ← "tensor<f32>"
+        let _ count_text ← float_text(batch ↦ f64, scalar)
+        let _ ty ← t[0]
+        let _ rows ← tensor_type([dims[0]], "f32")
+        let _ bool_ty ← tensor_type(dims, "i1")
+        if op ≡ "cross-entropy-integer-vjp" {
+            if a.length() ≢ 3 then throw "expected a scalar loss seed"
+            let _ prob ← self.softmax(a[0], ty)
+            let _ mask ← self.label_mask(a[1], t[1], dims)
+            let _ one ← self.constant("0x3F800000", scalar)
+            let _ zero ← self.constant("0x00000000", scalar)
+            let _ ones ← self.broadcast(one, scalar, ty, "")
+            let _ zeros ← self.broadcast(zero, scalar, ty, "")
+            let _ targets ← self.choose(mask, ones, zeros, bool_ty, ty)
+            let _ delta ← self.binary("subtract", prob, targets, ty)
+            let _ count ← self.constant(count_text, scalar)
+            let _ seed ← self.binary("divide", a[2], count, scalar)
+            let _ scale ← self.broadcast(seed, scalar, ty, "")
+            return self.binary("multiply", delta, scale, ty)
+        }
+        if a.length() ≢ 2 then throw "unexpected loss operands"
+        let _ peak ← self.reduce_axes(a[0], ty, rows, "1", true)
+        let _ shift ← self.broadcast(peak, rows, ty, "0")
+        let _ shifted ← self.binary("subtract", a[0], shift, ty)
+        let _ weights ← self.unary("exponential", shifted, ty)
+        let _ sum ← self.reduce_axes(weights, ty, rows, "1", false)
+        let _ logs ← self.unary("log", sum, rows)
+        let _ mask ← self.label_mask(a[1], t[1], dims)
+        let _ zero ← self.constant("0x00000000", scalar)
+        let _ zeros ← self.broadcast(zero, scalar, ty, "")
+        let _ chosen ← self.choose(mask, shifted, zeros, bool_ty, ty)
+        let _ score ← self.reduce_axes(chosen, ty, rows, "1", false)
+        let _ losses ← self.binary("subtract", logs, score, rows)
+        let _ total ← self.reduce_axes(losses, rows, scalar, "0", false)
+        let _ count ← self.constant(count_text, scalar)
+        return self.binary("divide", total, count, scalar)
+    }
+
+    fn attention(int expr, list<string> a, list<string> t, string kind) → string ⇥ string {
+        if a.length() ≢ 4 then throw "expected query, key, value and scale"
+        let _ dims ← shape(t[0])
+        if dims.length() ≢ 4 or t[1] ≢ t[2] then throw "invalid attention shape"
+        let _ steps ← dims[2]
+        let list<string> scores ← [dims[0], dims[1], steps, steps]
+        let _ ty ← tensor_type(scores, "f32")
+        let _ dots ← self.batch_dot(a[0], a[1], t[0], t[1], ty, 2)
+        let _ scale ← self.broadcast(a[3], t[3], ty, "")
+        mut string logits ← self.binary("multiply", dots, scale, ty)
+        let _ policy ← self.reader.prop(expr, "policy")
+        if policy ≡ "causal" {
+            let _ square ← tensor_type([steps, steps], "i64")
+            let _ condition ← tensor_type([steps, steps], "i1")
+            let _ mask_ty ← tensor_type(scores, "i1")
+            let _ row ← self.iota(0, square)
+            let _ col ← self.iota(1, square)
+            let _ lower ← self.compare("ge", row, col, square, condition)
+            let _ mask ← self.broadcast(lower, condition, mask_ty, "2, 3")
+            let _ neg_inf ← self.constant("0xFF800000", "tensor<f32>")
+            let _ hidden ← self.broadcast(neg_inf, "tensor<f32>", ty, "")
+            logits ← self.choose(mask, logits, hidden, mask_ty, ty)
+        }
+        elif policy ≢ "full" then throw "unsupported attention policy"
+        let _ weights ← self.softmax(logits, ty)
+        let _ context ← self.batch_dot(weights, a[2], ty, t[2], t[0], 1)
+        let _ layout ← tensor_type([steps, dims[0], dims[1], dims[3]], "f32")
+        let _ ordered ← self.transpose(context, t[0], layout, "2, 0, 1, 3")
+        return self.put("stablehlo.reshape § : (§) -> §"(ordered, layout, kind))
+    }
+
+    fn batch_dot(string x, string y, string tx, string ty, string result, int axis) → string {
+        return self.put(«"stablehlo.dot_general"(§, §) <{dot_dimension_numbers = #stablehlo.dot<lhs_batching_dimensions = [0], rhs_batching_dimensions = [0], lhs_contracting_dimensions = [3], rhs_contracting_dimensions = [§]>}> : (§, §) -> §»(x, y, axis, tx, ty, result))
+    }
+
+    fn transpose(string x, string ty, string result, string perm) → string {
+        return self.put(«"stablehlo.transpose"(§) <{permutation = array<i64: §>}> : (§) -> §»(x, perm, ty, result))
+    }
+
+    # A sequential inclusive scan carries index, accumulator, output and original input.
+    fn prefix(int expr, list<string> a, list<string> t, string kind) → string ⇥ string {
+        if a.length() ≢ 2 or t[0] ≢ kind then throw "invalid scan operands"
+        let _ dims ← shape(kind)
+        if dims.length() ≢ 1 or t[1] ≢ tensor_type([], element(kind)) then throw "expected vector scan"
+        let _ key ← self.reader.prop(self.reader.field(expr, "combine"), "def")
+        if ¬ self.symbols.has(key) then throw "unknown scan combiner"
+        if dims[0] ≡ "0" then return a[0]
+        let _ single ← tensor_type(["1"], element(kind))
+        let _ zero ← self.constant("0", "tensor<i64>")
+        let _ n ← self.serial
+        self.serial ↑
+        self.lines.append(«    %v§:4 = "stablehlo.while"(§, §, §, §) ({»(n, zero, a[1], a[0], a[0]))
+        self.lines.append("    ^bb0(%i§: tensor<i64>, %a§: §, %o§: §, %x§: §):"(n, n, t[1], n, kind, n, kind))
+        self.lines.append("      %n§ = stablehlo.constant dense<§> : tensor<i64>"(n, dims[0]))
+        self.lines.append(«      %c§ = "stablehlo.compare"(%i§, %n§) <{comparison_direction = #stablehlo<comparison_direction LT>, compare_type = #stablehlo<comparison_type SIGNED>}> : (tensor<i64>, tensor<i64>) -> tensor<i1>»(n, n, n))
+        self.lines.append("      stablehlo.return %c§ : tensor<i1>"(n))
+        self.lines.append("    }, {"())
+        self.lines.append("    ^bb0(%j§: tensor<i64>, %b§: §, %p§: §, %y§: §):"(n, n, t[1], n, kind, n, kind))
+        self.lines.append(«      %s§ = "stablehlo.dynamic_slice"(%y§, %j§) <{slice_sizes = array<i64: 1>}> : (§, tensor<i64>) -> §»(n, n, n, kind, single))
+        self.lines.append("      %e§ = stablehlo.reshape %s§ : (§) -> §"(n, n, single, t[1]))
+        self.lines.append(«      %r§ = func.call @"§"(%b§, %e§) : (§, §) -> §»(n, self.symbols[key], n, n, t[1], t[1], t[1]))
+        self.lines.append("      %u§ = stablehlo.reshape %r§ : (§) -> §"(n, n, t[1], single))
+        self.lines.append(«      %q§ = "stablehlo.dynamic_update_slice"(%p§, %u§, %j§) : (§, §, tensor<i64>) -> §»(n, n, n, n, kind, single, kind))
+        self.lines.append("      %one§ = stablehlo.constant dense<1> : tensor<i64>"(n))
+        self.lines.append("      %next§ = stablehlo.add %j§, %one§ : tensor<i64>"(n, n, n))
+        self.lines.append("      stablehlo.return %next§, %r§, %q§, %y§ : tensor<i64>, §, §, §"(n, n, n, n, t[1], kind, kind))
+        self.lines.append("    }) : (tensor<i64>, §, §, §) -> (tensor<i64>, §, §, §)"(t[1], kind, kind, t[1], kind, kind))
+        return self.put("stablehlo.reshape %v§#2 : (§) -> §"(n, kind, kind))
+    }
+
+    fn scatter(int expr, list<string> a, list<string> t, string kind) → string ⇥ string {
+        if a.length() ≢ 3 or kind ≢ t[0] then throw "invalid scatter operands"
+        let _ dims ← shape(kind)
+        let _ axis ← axis_index(self.reader.prop(expr, "axis"), dims.length())
+        let _ policy ← self.reader.prop(expr, "policy")
+        let _ window ← other_axes(dims.length(), axis)
+        let _ scalar ← tensor_type([], element(kind))
+        let _ n ← self.serial
+        mut string body ← "      stablehlo.return %rhs§ : §"(n, scalar)
+        if policy ≢ "overwrite" {
+            let _ op ← scatter_name(policy)
+            body ← "      %combined§ = stablehlo.§ %lhs§, %rhs§ : §↵      stablehlo.return %combined§ : §"(n, op, n, n, scalar, n, scalar)
+        }
+        return self.put(«"stablehlo.scatter"(§, §, §) ({↵    ^bb0(%lhs§: §, %rhs§: §):↵§↵    }) {scatter_dimension_numbers = #stablehlo.scatter<update_window_dims = [§], inserted_window_dims = [§], scatter_dims_to_operand_dims = [§], index_vector_dim = 1>, indices_are_sorted = false, unique_indices = false} : (§, §, §) -> §»(a[0], a[1], a[2], n, scalar, n, scalar, body, window, axis, axis, kind, t[1], t[2], kind))
+    }
+
+    fn structural(int expr, string op, string kind, list<string> a, list<string> t) → string ⇥ string {
+        if op ≡ "scan" then return self.prefix(expr, a, t, kind)
+        if op ≡ "indexed-scatter" then return self.scatter(expr, a, t, kind)
+        if op ≡ "select" and a.length() ≡ 3 {
+            let _ yes ← self.expand(a[1], t[1], kind)
+            let _ no ← self.expand(a[2], t[2], kind)
+            return self.choose(a[0], yes, no, t[0], kind)
+        }
+        if op ≡ "detach" then return a[0]
+        if op ≡ "reshape" then return self.put(«"stablehlo.reshape"(§) : (§) -> §»(a[0], t[0], kind))
+        if op ≡ "cast" then return self.put("stablehlo.convert § : (§) -> §"(a[0], t[0], kind))
+        if op ≡ "transpose" {
+            let _ rank ← shape(t[0]).length()
+            if rank ≺ 2 then throw "expected rank two or higher"
+            mut list<string> axes ← dimensions(rank).split(", ")
+            axes.swap(rank - 1, rank - 2)
+            return self.transpose(a[0], t[0], kind, axes.join(", "))
+        }
+        if op ≡ "permute" {
+            let _ axes ← self.reader.kids(self.reader.field(expr, "axes"))
+            mut list<string> order ← []
+            for from axes[1 ‥ axes.length()] let axis {
+                order.append(sexp.text(self.reader.tree, axis))
+            }
+            return self.transpose(a[0], t[0], kind, order.join(", "))
+        }
+        throw "unsupported structural operation " + op
     }
 
     fn constant(string value, string ty) → string {
@@ -445,14 +804,23 @@ class Writer {
         let _ dims ← shape(ty)
         let _ last ← dims.length() - 1
         if last ≺ 0 or ¬ ty.ends_with("xf32>") then throw "softmax requires f32 tensor"
-        let _ reduced ← tensor_type(dims[0 ‥ last], "f32")
-        let _ axis ← "§"(last)
-        let _ axes ← dimensions(last)
+        return self.normalized(x, ty, last, false)
+    }
+
+    fn normalized(string x, string ty, int index, bool logarithm) → string ⇥ string {
+        let _ dims ← shape(ty)
+        let _ reduced ← tensor_type(except_axis(dims, index), "f32")
+        let _ axis ← "§"(index)
+        let _ axes ← other_axes(dims.length(), index)
         let _ peak ← self.reduce_axes(x, ty, reduced, axis, true)
         let _ shift ← self.broadcast(peak, reduced, ty, axes)
         let _ shifted ← self.binary("subtract", x, shift, ty)
         let _ weights ← self.unary("exponential", shifted, ty)
         let _ total ← self.reduce_axes(weights, ty, reduced, axis, false)
+        if logarithm {
+            let _ log_total ← self.unary("log", total, reduced)
+            return self.binary("add", peak, log_total, reduced)
+        }
         let _ divisor ← self.broadcast(total, reduced, ty, axes)
         return self.binary("divide", weights, divisor, ty)
     }
@@ -511,33 +879,94 @@ class Writer {
         return self.binary("multiply", norm, scale, ty)
     }
 
-    fn aggregate(string x, string ty, string kind, string op) → string ⇥ string {
+    # Reduce in a wide carrier and narrow only the final result.
+    fn aggregate(int expr, string x, string ty, string kind, string op) → string ⇥ string {
         let _ dims ← shape(ty)
-        if dims.length() ≡ 0 or ¬ ty.ends_with("xf32>") or kind ≢ "tensor<f32>" then throw "expected f32 reduction"
-        let _ wide ← tensor_type(dims, "f64")
+        let _ elem ← element(ty)
+        let _ carrier ← accumulator(elem, op)
+        let _ scalar ← tensor_type([], carrier)
+        let _ wide ← tensor_type(dims, carrier)
+        let _ result_ty ← tensor_type(shape(kind), carrier)
         let _ n ← self.serial
-        self.lines.append(«    %wide§ = stablehlo.convert § : (§) -> §↵    %init§ = stablehlo.constant dense<0.000000e+00> : tensor<f64>↵    %reduced§ = "stablehlo.reduce"(%wide§, %init§) ({↵    ^bb0(%lhs§: tensor<f64>, %rhs§: tensor<f64>):↵      %sum§ = stablehlo.add %lhs§, %rhs§ : tensor<f64>↵      stablehlo.return %sum§ : tensor<f64>↵    }) {dimensions = array<i64: §>} : (§, tensor<f64>) -> tensor<f64>»(n, x, ty, wide, n, n, n, n, n, n, n, n, n, n, dimensions(dims.length()), wide))
-        mut string result_name ← "%reduced§"(n)
-        if op ≡ "mean" {
-            mut int count ← 1
-            for from dims let dim {
-                let int extent
-                do {
-                    extent ↤ dim
-                }
-                catch err {
-                    let _ ? ← err
-                    throw "invalid extent"
-                }
-                if extent ≡ 0 or count ≻ 9223372036854775807 / extent then throw "invalid mean size"
-                count ← count * extent
-            }
-            self.lines.append("    %count§ = stablehlo.constant dense<§.0> : tensor<f64>"(n, count))
-            self.lines.append("    %mean§ = stablehlo.divide %reduced§, %count§ : tensor<f64>"(n, n, n))
-            result_name ← "%mean§"(n)
+        mut string axes ← dimensions(dims.length())
+        if op ≡ "sum-axis" then axes ← "§"(axis_index(self.reader.prop(expr, "axis"), dims.length()))
+        mut string input_name ← x
+        if carrier ≢ elem {
+            input_name ← "%wide§"(n)
+            self.lines.append("    § = stablehlo.convert § : (§) -> §"(input_name, x, ty, wide))
         }
-        return self.put("stablehlo.convert § : (tensor<f64>) -> tensor<f32>"(result_name))
+        let _ init ← identity(elem, carrier, op)
+        let _ combiner ← when op ≡ "max" or op ≡ "min" then op + "imum" else "add"
+        let _ label ← "%v§"(n)
+        mut string result_name ← when op ≡ "mean" or result_ty ≢ kind then "%reduced§"(n) else label
+        self.lines.append("    %init§ = stablehlo.constant dense<§> : §"(n, init, scalar))
+        self.lines.append(«    § = "stablehlo.reduce"(§, %init§) ({»(result_name, input_name, n))
+        self.lines.append("    ^bb0(%lhs§: §, %rhs§: §):"(n, scalar, n, scalar))
+        self.lines.append("      %sum§ = stablehlo.§ %lhs§, %rhs§ : §"(n, combiner, n, n, scalar))
+        self.lines.append("      stablehlo.return %sum§ : §"(n, scalar))
+        let _ suffix ← when axes ≡ "" then "" else ": " + axes
+        self.lines.append("    }) {dimensions = array<i64§>} : (§, §) -> §"(suffix, wide, scalar, result_ty))
+        if op ≡ "mean" {
+            let _ count ← volume(dims)
+            if count ≡ 0 then throw "empty mean"
+            self.lines.append("    %count§ = stablehlo.constant dense<§.0> : tensor<f64>"(n, count))
+            result_name ← when result_ty ≡ kind then label else "%mean§"(n)
+            self.lines.append("    § = stablehlo.divide %reduced§, %count§ : tensor<f64>"(result_name, n, n))
+        }
+        if result_ty ≢ kind then return self.put("stablehlo.convert § : (§) -> §"(result_name, result_ty, kind))
+        self.serial ↑
+        return label
     }
+
+    fn gelu(string x, string ty) → string ⇥ string {
+        let _ scalar ← tensor_type([], element(ty))
+        let _ half ← self.constant(float_text(0.5, scalar), ty)
+        let _ coeff ← self.constant(float_text(0.044715, scalar), ty)
+        let _ square ← self.binary("multiply", x, x, ty)
+        let _ cube ← self.binary("multiply", square, x, ty)
+        let _ correction ← self.binary("multiply", coeff, cube, ty)
+        let _ sum ← self.binary("add", x, correction, ty)
+        let _ factor ← self.constant(float_text(0.7978845608028654, scalar), ty)
+        let _ arg ← self.binary("multiply", factor, sum, ty)
+        let _ curve ← self.unary("tanh", arg, ty)
+        let _ one ← self.constant(float_text(1.0, scalar), ty)
+        let _ gate ← self.binary("add", one, curve, ty)
+        let _ scaled ← self.binary("multiply", half, x, ty)
+        return self.binary("multiply", scaled, gate, ty)
+    }
+}
+
+fn volume(list<string> dims) → int ⇥ string {
+    mut int count ← 1
+    for from dims let dim {
+        let int extent ↤ dim ⊥ (-1)
+        if extent ≡ 0 then return 0
+        if extent ≺ 0 or count ≻ 9223372036854775807 / extent then throw "invalid tensor volume"
+        count ← count * extent
+    }
+    return count
+}
+
+fn accumulator(string elem, string op) → string ⇥ string {
+    if elem ≡ "i1" then throw "boolean reduction"
+    if op ≡ "mean" or elem.contains("f") then return "f64"
+    return when elem.starts_with("ui") then "ui64" else "i64"
+}
+
+fn identity(string elem, string carrier, string op) → string ⇥ string {
+    if carrier ≡ "f64" {
+        if op ≡ "min" then return "0x7FF0000000000000"
+        if op ≡ "max" then return "0xFFF0000000000000"
+        return "0.000000e+00"
+    }
+    if op ≢ "max" and op ≢ "min" then return "0"
+    let list<string> types ← ["i8", "i16", "i32", "i64", "ui8", "ui16", "ui32", "ui64"]
+    let list<string> low ← ["-128", "-32768", "-2147483648", "-9223372036854775808", "0", "0", "0", "0"]
+    let list<string> high ← ["127", "32767", "2147483647", "9223372036854775807", "255", "65535", "4294967295", "18446744073709551615"]
+    for exclusive types.length() let i {
+        if types[i] ≡ elem then return when op ≡ "max" then low[i] else high[i]
+    }
+    throw "unsupported reduction element"
 }
 
 fn dimensions(int rank) → string {
@@ -569,6 +998,7 @@ fn float_text(f64 value, string kind) → string ⇥ string {
 
 fn operation(string op, int arity) → string ⇥ string {
     if arity ≡ 1 {
+        if op ≡ "round" then return "round_nearest_even"
         if op ≡ "neg" then return "negate"
         if op ≡ "exp" then return "exponential"
         for from ["not", "abs", "sqrt", "rsqrt", "log", "tanh"] let name {
