@@ -44,6 +44,8 @@ fn write_refusal(string kind, string category, string issue, string shape, strin
 
 @ public
 fn json_escape(string s) → string {
-    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    # A JSON quote is exactly one backslash followed by a double quote.
+    let string quote ← «"»
+    let string escaped ← s.replace("\\", "\\\\").replace(quote, "\\" + quote).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     return «"§"»(escaped)
 }

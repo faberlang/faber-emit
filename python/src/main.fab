@@ -161,8 +161,7 @@ fn literal(string raw) → string ⇥ string {
         }
     }
     if escaped then throw "incomplete string escape"
-    let _ value ← chars.join("")
-    return «"§"»(value.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
+    return protocol.json_escape(chars.join(""))
 }
 
 class Emitter {

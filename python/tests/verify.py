@@ -257,11 +257,13 @@ main { console.out ⇇ "§\n"(second.nested(10)) }
     result = run(PLUGIN, "build", chain, status=2)
     assert not result.stdout and json.loads(result.stderr)["issue"] == "python_unsupported"
 
+    assert json.loads(run(PLUGIN, "build-files", chain, status=2).stderr)["kind"] == "refusal"
+
     # A failure thrown from a sibling must share the handler's class.
     (package / "src/first.fab").write_text("""module first
 @ public
 fn accept(int code) → int ⇥ string {
-    if code ≺ 1 { throw "too small" }
+    if code ≺ 1 { throw «size "small"» }
     return code
 }
 """)
@@ -275,7 +277,12 @@ main {
     cross = root / "cross"
     env["CAPTURE"] = str(cross)
     run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
-    package_files(cross, ["main.py", "_faber_error.py", "first.py"], "too small")
+    package_files(cross, ["main.py", "_faber_error.py", "first.py"], 'size "small"')
+    # Check the decoded source, including quotes and backslash escapes.
+    decoded = json.loads(run(PLUGIN, "build-files", cross).stdout)
+    files = {item["path"]: item["text"] for item in decoded["files"]}
+    assert r'"size \"small\""' in files["first.py"]
+    assert r'"\n"' in files["main.py"]
 
     corpus = os.environ.get("FABER_CORPUS")
     if corpus:
