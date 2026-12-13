@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Exercise HIR 161, package dispatch, build, and explicit refusals."""
+"""Exercise HIR 164, package dispatch, build, and explicit refusals."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGIN = ROOT / "target/faber-emit-python"
+PLUGIN = Path(os.environ.get("PYTHON_EMITTER", ROOT / "target/faber-emit-python"))
 FABER = os.environ.get("FABER", "faber")
 
 
@@ -27,7 +28,7 @@ def refuse(doc):
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     caps = json.loads(run(PLUGIN, "capabilities").stdout)
-    assert caps["schema_versions"] == {"hir": 161}
+    assert caps["schema_versions"] == {"hir": 164}
     assert caps["supports_package"] and caps["supports_build"]
     assert caps["distinct_build_verb"] and not caps["supports_run"]
     source = root / "main.fab"
@@ -49,13 +50,78 @@ main { console.out ⇇ "§\\n"(greeting()) }
     scalar_script.write_text(run(PLUGIN, "emit", data=scalar_hir).stdout)
     check = "import runpy,sys; m=runpy.run_path(sys.argv[1]); assert m['fab_4096'](21)==42"
     run("python3", "-c", check, scalar_script)
-    refuse(hir.replace("(header 161 ", "(header 999 ", 1))
+    refuse(hir.replace("(header 164 ", "(header 999 ", 1))
     refuse(hir + hir)
     refuse(hir.replace("+++ sexp hir sha256:", "+++ sexp hir sha256:bad", 1))
     refuse("+++ sexp hir\n(artifact)")
     unsupported = root / "unsupported.fab"
     unsupported.write_text('main { let float x ← 1.5 }\n')
     refuse(run(FABER, "emit", "--target", "hir", unsupported).stdout)
+
+    # Use real producer output for both executable and malformed-wire checks.
+    def mutate(doc, old, new):
+        assert old in doc
+        changed = doc.replace(old, new, 1)
+        prefix, section = changed.split("+++ sexp hir sha256:", 1)
+        _, body = section.split("\n", 1)
+        digest = hashlib.sha256(body.encode()).hexdigest()
+        refuse(f"{prefix}+++ sexp hir sha256:{digest}\n{body}")
+
+    refuse(scalar_hir.replace("(int 21)", "(int 22)", 1))
+    mutate(scalar_hir, "(header 164 ", "(header 999 ")
+    mutate(scalar_hir, "(header 164 17010403993399033230)", "(header 164 0)")
+    for bad in ("(def user 995904)", "(def hir-synthetic 99)", "(def builtin 0)"):
+        mutate(scalar_hir, "(path (def hir-synthetic 0))", f"(path {bad})")
+
+    def execute(name, body, stdin=b"", status=0):
+        src = root / (name + ".fab")
+        src.write_text('import from "norma:console"\n' + body)
+        doc = run(FABER, "emit", "--target", "hir", src).stdout
+        wire = root / (name + ".hir")
+        wire.write_text(doc)
+        program = root / (name + ".py")
+        program.write_text(run(PLUGIN, "build", wire).stdout)
+        result = subprocess.run(["python3", program], input=stdin, capture_output=True, timeout=10)
+        assert result.returncode == status, (name, result)
+        return result.stdout, result.stderr
+
+    assert execute("branches", r'''
+fn label(int n) → string {
+    if n ≺ 0 { return "low" }
+    elif n ≡ 0 { return "middle" }
+    else { return "high" }
+}
+main {
+    if true { console.out ⇇ label(0) }
+    console.err ⇇ label(2)
+    let string text ← "αβ😀"
+    console.out ⇇ "§\n"(text[2])
+}
+''') == ("middle😀\n".encode(), b"high")
+
+    assert execute("stream", r'''
+main {
+    mut int total ← 0
+    for ∞ {
+        let string ∪ none line ← console.read_line()
+        if line ≡ null { break }
+        total ← total + 1
+    }
+    console.out ⇇ "read § lines\n"(total)
+}
+''', b"one\n\nlast") == (b"read 3 lines\n", b"")
+
+    assert execute("store", r'''
+main {
+    let int large ← 9223372036854775807
+    console.out ⇇ "§\n"(large + 1 - 1)
+    let int limit ← large + 1
+    console.out ⇇ "§"(limit)
+}
+''', status=70) == (
+        b"9223372036854775807\n",
+        b"error: 9223372036854775808 does not fit in `i64` (declaration of `limit`)\n",
+    )
 
     # Probe dispatch without assuming the compiler has released this target.
     caps["target"] = "pyprobe"
@@ -95,6 +161,37 @@ fi
     assert artifact.read_text() == code
     assert os.access(artifact, os.X_OK)
     assert run(artifact).stdout == "hello\n"
+    # Both libraries export the same spelling and use module-local DefIds.
+    for module, delta in [("first", 1), ("second", 2)]:
+        (package / f"src/{module}.fab").write_text(
+            f"module {module}\n@ public\nfn shift(int x) → int {{ return x + {delta} }}\n")
+    (package / "src/main.fab").write_text(r'''import from "norma:console"
+import from "./first"
+import from "./second"
+main {
+    console.out ⇇ "§/§\n"(first.shift(10), second.shift(10))
+}
+''')
+    bundle = root / "linked"
+    env["CAPTURE"] = str(bundle)
+    linked = run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    assert linked.stdout == run(PLUGIN, "build", bundle).stdout
+    script.write_text(linked.stdout)
+    assert run("python3", script).stdout == "11/12\n"
+    assert run(FABER, "run", package).stdout == "11/12\n"
+    metadata = bundle / "package.json"
+    manifest = json.loads(metadata.read_text())
+    assert len(manifest["modules"]) == 3
+    manifest["modules"].reverse()
+    metadata.write_text(json.dumps(manifest))
+    script.write_text(run(PLUGIN, "emit", bundle).stdout)
+    assert run("python3", script).stdout == "11/12\n"
+    entry = next(row for row in manifest["modules"] if row["source"] == manifest["entry"])
+    entry["imports"][0]["source"] = "missing.fab"
+    metadata.write_text(json.dumps(manifest))
+    result = run(PLUGIN, "build", bundle, status=2)
+    assert not result.stdout and json.loads(result.stderr)["issue"] == "python_unsupported"
+
     corpus = os.environ.get("FABER_CORPUS")
     if corpus:
         for name in ["reference/case/sections/toml-faber-stdout.fab",
@@ -107,4 +204,4 @@ fi
             generated = run("python3", program)
             assert generated.stdout == reference.stdout and not generated.stderr, (name, generated, reference)
         print("Two corpus cases matched the host output")
-    print("HIR 161 single-file and package emit/build execution and refusals passed")
+    print("HIR 164 single-file and package emit/build execution and refusals passed")
