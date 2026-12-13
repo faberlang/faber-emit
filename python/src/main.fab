@@ -309,7 +309,7 @@ class Emitter {
             if self.atom(ks[1]) ≡ "int" and ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return "int"
             if self.atom(ks[1]) ≡ "int" and ["signed-bits", "unsigned-bits"].contains(self.tag(ks[2])) {
                 let _ bits ← self.kids(ks[2])
-                if bits.length() ≡ 2 and ["128", "256"].contains(self.atom(bits[1])) then return "int"
+                if bits.length() ≡ 2 and ["128", "256", "512"].contains(self.atom(bits[1])) then return "int"
             }
             if self.atom(ks[1]) ≡ "int" and width ≡ "d64" then return width
         }
@@ -342,7 +342,6 @@ class Emitter {
         return self.expr_type(node)
     }
 
-    # Only literal dimensions and f32 elements have an execution contract here.
     fn word(int type_atom, string expression, string context) → string ⇥ string {
         let _ node ← self.type_node(type_atom)
         let _ fields ← self.kids(node)
@@ -409,10 +408,34 @@ class Emitter {
         return "[§]"(dimensions.join(", "))
     }
 
-    fn dimensions(int type_atom) → list<string> ⇥ string {
-        let _ ty ← self.type_node(type_atom)
+    fn tensor_fields(int type_atom) → list<int> ⇥ string {
+        mut int ty ← self.type_node(type_atom)
+        if self.tag(ty) ≡ "ref" {
+            let _ reference ← self.kids(ty)
+            if reference.length() ≢ 3 then throw "invalid tensor reference"
+            ty ← self.type_node(reference[2])
+        }
         let _ fields ← self.kids(ty)
-        if self.tag(ty) ≢ "tensor" or fields.length() ≢ 3 or self.type_name(hir.parse_int_atom(self.tree, fields[1])) ≢ "f32" then throw "unsupported tensor element"
+        if self.tag(ty) ≢ "tensor" or fields.length() ≢ 3 then throw "invalid tensor type"
+        return fields
+    }
+
+    fn element_kind(int atom_id) → string ⇥ string {
+        let _ node ← self.type_node(atom_id)
+        let _ fields ← self.kids(node)
+        if self.tag(node) ≡ "primitive" and fields.length() ≡ 2 and ["bool", "int"].contains(self.atom(fields[1])) then return self.atom(fields[1])
+        if self.tag(node) ≡ "sized-numeric" and fields.length() ≡ 3 and ["f32", "f64", "i32"].contains(self.atom(fields[2])) then return self.atom(fields[2])
+        throw "unsupported tensor element"
+    }
+
+    fn tensor_element(int atom_id) → string ⇥ string {
+        let _ fields ← self.tensor_fields(atom_id)
+        return self.element_kind(fields[1])
+    }
+
+    fn dimensions(int type_atom) → list<string> ⇥ string {
+        let _ fields ← self.tensor_fields(type_atom)
+        let _ ? ← self.element_kind(fields[1])
         let _ table ← hir.find_child_by_tag(self.tree, self.tree.root, "type-table")
         let _ indices ← self.kids(hir.find_child_by_tag(self.tree, table, "indices"))
         let _ index ← hir.parse_int_atom(self.tree, fields[2])
@@ -438,6 +461,7 @@ class Emitter {
         let _ left ← self.kids(lhs)
         let _ right ← self.kids(rhs)
         if left.length() ≢ 5 or right.length() ≢ 5 then throw "invalid matrix input"
+        if self.tensor_element(left[3]) ≢ "f32" or self.tensor_element(right[3]) ≢ "f32" then throw "unsupported matrix element"
         let _ a ← self.dimensions(left[3])
         let _ b ← self.dimensions(right[3])
         if a.length() ≢ 2 or b.length() ≢ 2 then throw "unsupported matmul rank"
@@ -450,6 +474,7 @@ class Emitter {
         let _ right ← self.kids(parts[3])
         if left.length() ≢ 5 or right.length() ≢ 5 then throw "malformed tensor operands"
         if self.atom(parts[1]) ≡ "dot" then return self.matrix_product(parts[2], parts[3])
+        if self.tensor_element(result) ≢ "f32" or self.tensor_element(left[3]) ≢ "f32" or self.tensor_element(right[3]) ≢ "f32" then throw "unsupported arithmetic element"
         let _ shape ← self.tensor_shape(result)
         if self.tensor_shape(left[3]) ≢ shape or self.tensor_shape(right[3]) ≢ shape then throw "unsupported tensor broadcast"
         let _ op ← self.atom(parts[1])
@@ -574,6 +599,7 @@ class Emitter {
                     let _ ty ← self.type_name(hir.parse_int_atom(self.tree, pattern[1]))
                     if ty ≡ "int" then condition ← "type(§) is int"(subject)
                     elif ty ≡ "bool" then condition ← "type(§) is bool"(subject)
+                    elif ty ≡ "none" then condition ← "§ is None"(subject)
                     elif ty ≡ "string" then condition ← "type(§) is str"(subject)
                     else {
                         condition ← "_is_kind(§, §)"(subject, literal(self.object_kind(pattern[1])))
@@ -625,6 +651,16 @@ class Emitter {
         if ¬ ["ascending", "descending"].contains(direction) then throw "unsupported sort order"
         let _ reverse ← when direction ≡ "descending" then "True" else "False"
         return "sorted(§, key=_order, reverse=§)"(self.expr(parts[3]), reverse)
+    }
+
+    fn window(int receiver, int node) → string ⇥ string {
+        let _ bounds ← self.kids(node)
+        let _ kind ← self.operand_type(receiver)
+        if ¬ ["string", "array"].contains(kind) or bounds.length() ≢ 7 or self.atom(bounds[4]) ≢ "#false" then throw "unsupported window"
+        if ¬ ["exclusive", "inclusive"].contains(self.atom(bounds[5])) then throw "invalid window mode"
+        let _ inclusive ← when self.atom(bounds[5]) ≡ "inclusive" then "True" else "False"
+        let _ step ← when hir.is_nil(self.tree, bounds[3]) then "1" else self.expr(bounds[3])
+        return "_window(§, §, §, §, §)"(self.expr(receiver), self.expr(bounds[1]), self.expr(bounds[2]), step, inclusive)
     }
 
     fn expr(int node) → string ⇥ string {
@@ -708,6 +744,8 @@ class Emitter {
                 let _ input ← self.kids(parts[1])
                 return "_get(§, §, §)"(self.expr(parts[1]), self.tensor_shape(input[3]), self.expr(parts[2]))
             }
+            let _ index ← self.kids(parts[2])
+            if index.length() ≡ 5 and self.tag(index[4]) ≡ "range" then return self.window(parts[1], index[4])
             if self.expr_type(parts[2]) ≢ "int" then throw "unsupported index"
             if self.operand_type(parts[1]) ≡ "array" then return "_index(§, §)"(self.expr(parts[1]), self.expr(parts[2]))
             if self.expr_type(parts[1]) ≢ "string" then throw "unsupported indexed type"
@@ -743,10 +781,10 @@ class Emitter {
             let int target ← hir.parse_int_atom(self.tree, parts[2])
             if self.type_name(target) ≡ "string" and self.operand_type(parts[1]) ≡ "char" then return self.expr(parts[1])
             if self.type_name(target) ≡ "tensor" {
-                if self.expr_type(parts[1]) ≢ "array" then throw "unsupported tensor conversion"
+                if ¬ ["array", "bounded-array"].contains(self.expr_type(parts[1])) then throw "unsupported tensor conversion"
                 let _ source ← self.kids(parts[1])
                 let _ array_type ← self.kids(self.type_node(source[3]))
-                if array_type.length() ≢ 2 or self.type_name(hir.parse_int_atom(self.tree, array_type[1])) ≢ "f32" then throw "unsupported tensor source"
+                if array_type.length() ≺ 2 or self.element_kind(array_type[1]) ≢ self.tensor_element(parts[2]) then throw "unsupported tensor source"
                 return "_tensor(§, §)"(self.expr(parts[1]), self.tensor_shape(parts[2]))
             }
             if self.type_name(target) ≡ "d64" and self.expr_type(parts[1]) ≡ "d64" then return "_decimal_store(§)"(self.expr(parts[1]))
@@ -763,6 +801,7 @@ class Emitter {
                 return "(lambda _item: _item if _item is not None else §)(§)"(self.expr(parts[3]), self.expr(parts[2]))
             }
             if left_type ≡ "string" and right_type ≡ "string" {
+                if op ≡ "add" then return "(§ + §)"(self.expr(parts[2]), self.expr(parts[3]))
                 if op ≡ "eq" then return "(§ == §)"(self.expr(parts[2]), self.expr(parts[3]))
                 if op ≡ "ne" then return "(§ != §)"(self.expr(parts[2]), self.expr(parts[3]))
             }
@@ -894,7 +933,7 @@ class Emitter {
                 names.append(self.cell(param[1]))
             }
             elif self.atom(param[4]) ≡ "owned" {
-                if ¬ ["int", "bool", "string", "param", "d64", "array", "struct", "record", "enum", "union", "func"].contains(self.type_name(hir.parse_int_atom(self.tree, param[3]))) then throw "unsupported parameter type"
+                if ¬ ["int", "bool", "string", "optional-string", "param", "d64", "array", "struct", "record", "enum", "union", "func"].contains(self.type_name(hir.parse_int_atom(self.tree, param[3]))) then throw "unsupported parameter type"
                 names.append(self.bind(param[1]))
             }
             else {
@@ -918,7 +957,7 @@ class Emitter {
         if fnparts.length() ≺ 10 or ¬ ["sync-finite", "async-finite"].contains(self.atom(fnparts[8])) then throw "unsupported function"
         if ¬ hir.is_nil(self.tree, fnparts[6]) and self.type_name(hir.parse_int_atom(self.tree, fnparts[6])) ≢ "string" then throw "unsupported function error channel"
         self.check_generics(fnparts[2])
-        if ¬ ["int", "bool", "string", "void", "param", "d64", "array", "struct", "record", "enum", "union"].contains(self.type_name(hir.parse_int_atom(self.tree, fnparts[5]))) then throw "unsupported return type"
+        if ¬ ["int", "bool", "string", "optional-string", "void", "param", "d64", "array", "struct", "record", "enum", "union"].contains(self.type_name(hir.parse_int_atom(self.tree, fnparts[5]))) then throw "unsupported return type"
         mut list<string> names ← []
         if receiver ≢ "" then names.append(receiver)
         if ¬ hir.is_nil(self.tree, fnparts[4]) {
@@ -963,6 +1002,8 @@ class Emitter {
     fn tensor_call(int type_atom, list<int> parts) → string ⇥ string {
         let _ operation ← self.atom(parts[2])
         let _ shape ← self.tensor_shape(type_atom)
+        let _ element ← self.tensor_element(type_atom)
+        if element ≢ "f32" and ¬ ["crea", "flatten", "accipe"].contains(operation) then throw "unsupported tensor method"
         let _ args ← self.arguments(parts[4])
         if args.length() ≡ 1 and operation ≡ "matmul" {
             let _ arguments ← self.kids(parts[4])
@@ -972,7 +1013,7 @@ class Emitter {
         if args.length() ≡ 2 and operation ≡ "crea" {
             let _ receiver ← self.kids(parts[1])
             if self.tag(receiver[4]) ≢ "empty" then throw "unsupported tensor constructor"
-            return "_filled(§, §, §)"(args[0], args[1], shape)
+            return "_filled(§, §, §, §)"(args[0], args[1], shape, literal(element))
         }
         let _ base ← self.expr(parts[1])
         if args.length() ≡ 0 {
@@ -1155,16 +1196,19 @@ class Emitter {
         mut int body ← -1
         mut int guard_node ← -1
         mut int filter ← -1
+        mut list<string> mutable_names ← []
         if self.tag(node) ≡ "for" {
-            if parts.length() ≢ 13 or ¬ hir.is_nil(self.tree, parts[3]) or self.atom(parts[8]) ≢ "0" or self.atom(parts[12]) ≢ "#false" then throw "unsupported iteration policy"
+            if parts.length() ≢ 13 or ¬ hir.is_nil(self.tree, parts[3]) or self.atom(parts[8]) ≢ "0" or ¬ ["#false", "#true"].contains(self.atom(parts[12])) then throw "unsupported iteration policy"
             if self.atom(parts[1]) ≡ "range" then source ← self.range_source(parts[7], false)
-            elif self.atom(parts[1]) ≡ "from" and ["string", "array", "bounded-array"].contains(self.operand_type(parts[7])) then source ← self.expr(parts[7])
+            elif self.atom(parts[1]) ≡ "from" and ["string", "array", "bounded-array", "tensor"].contains(self.operand_type(parts[7])) then source ← self.expr(parts[7])
             else {
                 throw "unsupported loop source"
             }
             binding ← self.bind(parts[4])
+            if self.atom(parts[12]) ≡ "#true" then mutable_names.append(binding)
             let _ coords ← self.kids(parts[2])
             if coords.length() ≡ 2 {
+                if self.operand_type(parts[7]) ≡ "tensor" then throw "unsupported tensor coordinates"
                 let _ coord ← self.kids(coords[1])
                 if coord.length() ≢ 3 then throw "unsupported coordinate binding"
                 binding ← "§, §"(self.bind(coord[1]), binding)
@@ -1176,7 +1220,7 @@ class Emitter {
             body ← parts[11]
         }
         else {
-            if parts.length() ≢ 10 or self.kids(parts[2]).length() ≢ 1 or self.atom(parts[4]) ≢ "0" or self.atom(parts[8]) ≢ "#false" or ¬ hir.is_nil(self.tree, parts[9]) then throw "unsupported lockstep policy"
+            if parts.length() ≢ 10 or self.atom(parts[4]) ≢ "0" or ¬ ["#false", "#true"].contains(self.atom(parts[8])) or ¬ hir.is_nil(self.tree, parts[9]) then throw "unsupported lockstep policy"
             let _ sources ← self.kids(parts[1])
             let _ bindings ← self.kids(parts[3])
             if sources.length() ≺ 3 or sources.length() ≢ bindings.length() then throw "invalid lockstep arity"
@@ -1193,13 +1237,26 @@ class Emitter {
                 names.append(self.bind(pair[1]))
             }
             source ← "_lockstep(§)"(inputs.join(", "))
+            if self.atom(parts[8]) ≡ "#true" then mutable_names ← names
             binding ← names.join(", ")
+            let _ coords ← self.kids(parts[2])
+            if coords.length() ≡ 2 {
+                let _ coord ← self.kids(coords[1])
+                if coord.length() ≢ 3 or self.tag(coords[1]) ≢ "binding" then throw "invalid lockstep coordinate"
+                binding ← "§, (§)"(self.bind(coord[1]), binding)
+                source ← "enumerate(§)"(source)
+            }
+            elif coords.length() ≢ 1 then throw "unsupported lockstep coordinates"
             guard_node ← parts[5]
             filter ← parts[6]
             body ← parts[7]
         }
         mut list<string> lines ← ["§for § in §:"(indent, binding, source)]
         let _ nested ← indent + "    "
+        for from mutable_names let name {
+            self.cells[name] ← name
+            lines.append("§§ = [§]"(nested, name, name))
+        }
         if ¬ hir.is_nil(self.tree, guard_node) {
             let _ rule ← self.kids(guard_node)
             if rule.length() ≢ 3 or ¬ ["while", "until"].contains(self.atom(rule[1])) then throw "invalid iteration guard"
@@ -1305,7 +1362,7 @@ class Emitter {
                         let _ index ← self.kids(lhs[4])
                         if index.length() ≡ 3 and self.operand_type(index[1]) ≡ "tensor" {
                             let _ input ← self.kids(index[1])
-                            out.append("§_put(§, §, §, §)"(indent, self.expr(index[1]), self.tensor_shape(input[3]), self.expr(index[2]), self.expr(assign[2])))
+                            out.append("§_put(§, §, §, §, §)"(indent, self.expr(index[1]), self.tensor_shape(input[3]), self.expr(index[2]), self.expr(assign[2]), literal(self.tensor_element(input[3]))))
                             continue
                         }
                         if index.length() ≢ 3 or self.operand_type(index[1]) ≢ "array" then throw "unsupported indexed assignment"
@@ -1416,7 +1473,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         elif em.tag(item[4]) ≡ "struct" {
             let _ owner ← em.bind(item[2])
             em.register_class(owner, item[4])
-            em.publish_item(item, "class:" + prefix + em.classes[owner], mut exports)
+            em.publish_item(item, "class:§§"(prefix, em.classes[owner]), mut exports)
         }
         elif em.tag(item[4]) ≡ "import" {
             em.bind_import(item[4], resolver, imports, exports)

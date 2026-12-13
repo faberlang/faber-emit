@@ -74,6 +74,18 @@ fn prelude() → string {
                 raise _Failure('at: index out of range or key missing')
             return items[i]
 
+        def _window(items, lo, hi, stride, inclusive):
+            text = isinstance(items, str)
+            if stride <= 0:
+                _trap('interval step must be positive' if text else 'range step must be positive')
+            if min(lo, hi) < 0:
+                _trap('expected non-negative integer index')
+            stop = hi + int(inclusive)
+            if not lo <= stop <= len(items):
+                kind = 'text' if text else 'list'
+                _trap(f'{kind} range {lo}‥{stop} outside 0‥{len(items)}')
+            return items[lo:stop:stride]
+
         def _slice(text, lo, hi):
             if not 0 <= lo <= hi <= len(text):
                 raise _Failure(f'slice_out_of_range {lo} {hi} {len(text)}')
@@ -184,10 +196,17 @@ fn prelude() → string {
         def _mean(items):
             return _f32(sum(items) / len(items)) if items else math.nan
 
-        def _filled(value, supplied, shape):
+        def _cell(value, element):
+            if element == 'f32':
+                return _f32(value)
+            if element == 'i32':
+                return _store(value, 'i32', 'checked', '')
+            return value
+
+        def _filled(value, supplied, shape, element):
             if supplied != shape:
                 _trap('tensor create invalid shape')
-            return [_f32(value)] * math.prod(shape)
+            return [_cell(value, element)] * math.prod(shape)
 
         def _offset(shape, coords):
             if len(shape) != len(coords):
@@ -202,8 +221,8 @@ fn prelude() → string {
         def _get(values, shape, coords):
             return values[_offset(shape, coords)]
 
-        def _put(values, shape, coords, value):
-            values[_offset(shape, coords)] = _f32(value)
+        def _put(values, shape, coords, value, element):
+            values[_offset(shape, coords)] = _cell(value, element)
 
         def _matmul(a, left_shape, b, right_shape):
             rows, k = left_shape
