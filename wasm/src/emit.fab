@@ -280,7 +280,7 @@ class WasmEmitter {
 
         if head ≡ "enum" then return "enum"
 
-        if head ≡ "array" then return "array"
+        if head ≡ "array" or head ≡ "bounded-array" then return "array"
 
         if head ≡ "map" then return "map"
 
@@ -540,7 +540,9 @@ class WasmEmitter {
 
         if ks.length() ≽ 3 and hir.head_sym(self.htree, nid) ≡ "ref" then return self.array_elem_type(hir.parse_int_atom(self.htree, ks[2]))
 
-        if ks.length() ≺ 2 or hir.head_sym(self.htree, nid) ≢ "array" then return -1
+        let string head ← hir.head_sym(self.htree, nid)
+
+        if ks.length() ≺ 2 or (head ≢ "array" and head ≢ "bounded-array") then return -1
 
         return hir.parse_int_atom(self.htree, ks[1])
     }
