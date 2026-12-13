@@ -2,9 +2,8 @@
 locale = "en"
 
 +++ faber
-union Color {
-    Red,
-    Blue
+interface Greeter {
+    fn greet(string name) → string
 }
 
 main {
