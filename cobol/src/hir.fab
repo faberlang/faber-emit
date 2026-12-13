@@ -320,8 +320,6 @@ fn strip(sexp.Tree tree, int expr_node) → int {
 
         cur ← ks[1]
     }
-
-    return cur
 }
 
 fn int_literal_digits(sexp.Tree tree, int expr_node) → string ∪ none {
@@ -589,8 +587,6 @@ fn try_unicode_escape(list<b8> bytes, int start, mut list<b8> out) → int {
         digits ← digits + 1
         pos ← pos + 1
     }
-
-    return -1
 }
 
 fn append_simple_escape(int nxt, mut list<b8> out) → bool {

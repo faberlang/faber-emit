@@ -369,8 +369,6 @@ fn peel_alias(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
 
         cur ← hir.parse_int_atom(tree, ks[2])
     }
-
-    return cur
 }
 
 # Return the record DefId and whether it is marked `copy`.

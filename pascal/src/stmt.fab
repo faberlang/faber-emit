@@ -4070,7 +4070,10 @@ fn collect_arm_labels(mut state.Emitter em, types.Ty subj_ty, int patterns_node,
 }
 
 fn int_pattern_label(sexp.Tree tree, int lit_n, bool negated) → string {
-    if hir.head_sym(tree, lit_n) ≢ "int" then return ""
+    # HIR 159 keeps non-plain spellings (`casu 0xFF`) as `(int-text <u64> "<text>")`; the value atom comes first either way.
+    let string ltag ← hir.head_sym(tree, lit_n)
+
+    if ltag ≢ "int" and ltag ≢ "int-text" then return ""
 
     let list<int> iks ← sexp.kids_of(tree, lit_n)
 

@@ -43,7 +43,7 @@ def test_capabilities():
     assert cap["target"] == "wasm", cap
     assert cap["output_extension"] == "wasm", cap
     assert cap["input_tiers"] == ["hir"], cap
-    assert cap["schema_versions"]["hir"] == 158, cap
+    assert cap["schema_versions"]["hir"] == 159, cap
     print("[PASS] capabilities handshake")
 
 
