@@ -46,6 +46,14 @@ class UnitStructAlias {
 }
 
 @ public
+class UnitEnumAlias {
+    let int local_def_id
+    let int target_unit
+    let string enum_name
+    let int variants_node
+}
+
+@ public
 class UnitInfo {
     let int unit_id
     let int tree_idx
@@ -68,6 +76,7 @@ class UnitInfo {
     mut list<UnitItemRef> struct_items
     mut list<UnitItemRef> enum_items
     mut list<UnitStructAlias> struct_aliases
+    mut list<UnitEnumAlias> enum_aliases
 }
 
 @ public
@@ -84,7 +93,7 @@ fn make_unit_info(int unit_id, int tree_idx, string canonical_key, bool is_entry
     let int resolver_node ← hir.find_child_by_tag(htree, root_node, "resolver")
     let int libraries_node ← hir.find_child_by_tag(htree, root_node, "libraries")
     let list<int> type_nodes ← hir.extract_type_nodes(htree, root_node)
-    return UnitInfo { unit_id ← unit_id, tree_idx ← tree_idx, canonical_key ← canonical_key, is_entry ← is_entry, is_local_module ← is_local_module, root_node ← root_node, mod_node ← mod_node, items_node ← items_node, entry_node ← entry_node, resolver_node ← resolver_node, libraries_node ← libraries_node, type_nodes ← type_nodes, local_edges ← local_edges, console_defs ← [], ns_imports ← [], sel_imports ← [], fn_items ← [], const_items ← [], struct_items ← [], enum_items ← [], struct_aliases ← [] }
+    return UnitInfo { unit_id ← unit_id, tree_idx ← tree_idx, canonical_key ← canonical_key, is_entry ← is_entry, is_local_module ← is_local_module, root_node ← root_node, mod_node ← mod_node, items_node ← items_node, entry_node ← entry_node, resolver_node ← resolver_node, libraries_node ← libraries_node, type_nodes ← type_nodes, local_edges ← local_edges, console_defs ← [], ns_imports ← [], sel_imports ← [], fn_items ← [], const_items ← [], struct_items ← [], enum_items ← [], struct_aliases ← [], enum_aliases ← [] }
 }
 
 fn find_unit_by_key(list<UnitInfo> units, string key) → int {
@@ -366,6 +375,73 @@ fn resolve_interface_target(sexp.Tree htree, list<UnitInfo> units, UnitInfo u, s
     return find_unit_by_key(units, iface_key)
 }
 
+fn has_enum_alias_def(list<UnitEnumAlias> xs, int def_id) → bool {
+    for from xs let x {
+        if x.local_def_id ≡ def_id then return true
+    }
+
+    return false
+}
+
+fn index_interface_enum(sexp.Tree htree, mut UnitInfo u, int target_unit, string ename, int payload) → void {
+    let list<int> eks ← hir.kids_or_empty(htree, payload)
+
+    if eks.length() ≺ 3 then return
+
+    let int local_def ← hir.decode_def_id(htree, eks[1])
+    let int variants_node ← hir.find_child_by_tag(htree, payload, "variants")
+
+    if local_def ≽ 0 and ¬has_enum_alias_def(u.enum_aliases, local_def) {
+        u.enum_aliases.append(UnitEnumAlias { local_def_id ← local_def, target_unit ← target_unit, enum_name ← ename, variants_node ← variants_node })
+    }
+
+    if variants_node ≺ 0 then return
+
+    let list<int> vks ← hir.kids_or_empty(htree, variants_node)
+
+    for range 1 ‥ vks.length() let vi {
+        let list<int> vk ← hir.kids_or_empty(htree, vks[vi])
+
+        if vk.length() ≺ 4 then continue
+
+        let int vdef ← hir.decode_def_id(htree, vk[1])
+        let string vname ← hir.string_atom_text(htree, vk[2])
+        let string full_name ← «§::§»(ename, vname)
+
+        if vdef ≽ 0 and ¬has_alias_def(u.struct_aliases, vdef) {
+            u.struct_aliases.append(UnitStructAlias { local_def_id ← vdef, target_unit ← target_unit, struct_name ← full_name, fields_node ← vk[3], canonical_sidx ← -1 })
+        }
+    }
+}
+
+fn index_interface_row(sexp.Tree htree, mut UnitInfo u, int target_unit, int row_node) → void {
+    let list<int> row ← hir.kids_or_empty(htree, row_node)
+
+    if row.length() ≺ 3 then return
+
+    let string sname ← hir.string_atom_text(htree, row[1])
+    let int payload ← row[2]
+    let string pkind ← hir.head_sym(htree, payload)
+
+    if pkind ≡ "enum" {
+        index_interface_enum(htree, mut u, target_unit, sname, payload)
+        return
+    }
+
+    if pkind ≢ "struct" then return
+
+    let list<int> sks ← hir.kids_or_empty(htree, payload)
+
+    if sks.length() ≺ 3 then return
+
+    let int local_def ← hir.decode_def_id(htree, sks[1])
+    let int fields_node ← hir.find_child_by_tag(htree, payload, "fields")
+
+    if local_def ≽ 0 and ¬has_alias_def(u.struct_aliases, local_def) {
+        u.struct_aliases.append(UnitStructAlias { local_def_id ← local_def, target_unit ← target_unit, struct_name ← sname, fields_node ← fields_node, canonical_sidx ← -1 })
+    }
+}
+
 fn index_interface_structs(sexp.Tree htree, list<UnitInfo> units, mut UnitInfo u, string iface_key, int iface_node) → void {
     let int exports_node ← hir.find_child_by_tag(htree, iface_node, "exports")
 
@@ -375,25 +451,7 @@ fn index_interface_structs(sexp.Tree htree, list<UnitInfo> units, mut UnitInfo u
     let list<int> eks ← hir.kids_or_empty(htree, exports_node)
 
     for range 1 ‥ eks.length() let i {
-        let list<int> row ← hir.kids_or_empty(htree, eks[i])
-
-        if row.length() ≺ 3 then continue
-
-        let string sname ← hir.string_atom_text(htree, row[1])
-        let int payload ← row[2]
-
-        if hir.head_sym(htree, payload) ≢ "struct" then continue
-
-        let list<int> sks ← hir.kids_or_empty(htree, payload)
-
-        if sks.length() ≺ 3 then continue
-
-        let int local_def ← hir.decode_def_id(htree, sks[1])
-        let int fields_node ← hir.find_child_by_tag(htree, payload, "fields")
-
-        if local_def ≽ 0 and ¬ has_alias_def(u.struct_aliases, local_def) {
-            u.struct_aliases.append(UnitStructAlias { local_def_id ← local_def, target_unit ← target_unit, struct_name ← sname, fields_node ← fields_node, canonical_sidx ← -1 })
-        }
+        index_interface_row(htree, mut u, target_unit, eks[i])
     }
 }
 

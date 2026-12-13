@@ -185,6 +185,8 @@ def test_package_and_library_linking():
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
             "@ public\nconst int VERSION = 2\n\n"
             "@ public\nenum UnusedMode {\n    Fast,\n    Slow\n}\n\n"
+            "@ public\nunion Status {\n    Idle,\n    Ready { int code string label }\n}\n\n"
+            "@ public\nfn make_ready(int code, string label) → Status {\n    return variant Ready { code ← code, label ← label }\n}\n\n"
             "@ public\nclass NodeRef {\n    let string id\n    mut string text\n}\n\n"
             'fn format_pair(string id, string text) → string {\n    return "§=§"(id, text)\n}\n\n'
             "@ public\nfn make_ref(string id, string text) → NodeRef {\n    return NodeRef { id ← id, text ← text }\n}\n\n"
@@ -226,15 +228,23 @@ def test_package_and_library_linking():
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
             'import from "norma:console"\n'
             'import from "./helper" let h\n'
+            'import from "mylib:dom" let dom\n'
             'import from "mylib:dom" let { VERSION, NodeRef, describe, set_text }\n\n'
             "fn init() → int {\n    return h.init() + 1\n}\n\n"
             "main {\n"
             "    mut h.Pair p ← h.make_pair(2)\n"
             "    p.a ← p.a + h.FACTOR\n"
             '    let NodeRef nr ← h.make_greeting("wasm")\n'
+            '    let dom.Status st ← dom.make_ready(200, "ok")\n'
+            '    let dom.Status idle ← variant dom.Idle\n'
+            '    mut string status_txt ← "none"\n'
+            "    match st {\n"
+            '        case dom.Idle { status_txt ← "idle" }\n'
+            '        case dom.Ready let code, label { status_txt ← "§:§"(code, label) }\n'
+            "    }\n"
             "    let int doubled ← call 'ui:double' (7) ↦ int\n"
             "    let int total ← init() + p.a + p.b + VERSION + doubled\n"
-            '    console.write_line("total=§ desc=§"(total, describe(nr)))\n'
+            '    console.write_line("total=§ desc=§ st=§ eq=§"(total, describe(nr), status_txt, st ≡ idle))\n'
             '    set_text("#out", "§"(total))\n}\n'
         )
 
@@ -297,7 +307,7 @@ def test_package_and_library_linking():
         for label, wpath in [("package-transport", pkg_wasm), ("single-carried", single_wasm)]:
             for host_name in ["host.mjs", "browser.mjs"]:
                 res = run_node_linked_wasm(RUNTIME_DIR / host_name, wpath, answer_arg="15")
-                assert res["lines"] == ["total=98 desc=#greet=hi wasm"], (label, host_name, res)
+                assert res["lines"] == ["total=98 desc=#greet=hi wasm st=200:ok eq=false"], (label, host_name, res)
                 assert res["called"] == [["#out", "98"]], (label, host_name, res)
                 assert res["ans"] == "40", (label, host_name, res)
                 assert res["exportedInit"] == "31", (label, host_name, res)
