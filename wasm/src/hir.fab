@@ -83,6 +83,53 @@ fn atom_text(sexp.Tree htree, int node_id) → string {
     return sexp.text(htree, node_id)
 }
 
+fn decode_escape_byte(int b) → int {
+    switch b {
+        case 110 { return 10 }
+        case 114 { return 13 }
+        case 116 { return 9 }
+        case 92 { return 92 }
+        case 34 { return 34 }
+        case 39 { return 39 }
+        case 48 { return 0 }
+        default { return -1 }
+    }
+}
+
+@ public
+fn unescape_hir_string(string raw) → string {
+    let list<b8> bs ← raw ↦ list<b8>
+    let int n ← bs.length()
+    mut list<b8> out ← []
+    mut int i ← 0
+
+    while i ≺ n {
+        let int b ← (bs[i] ↦ u8) ↦ int
+
+        if b ≡ 92 and i + 1 ≺ n {
+            let int next_b ← (bs[i + 1] ↦ u8) ↦ int
+            let int dec ← decode_escape_byte(next_b)
+
+            if dec ≽ 0 {
+                let u8 ch ← dec ↦ u8 ⊥ 0
+                out.append(ch ↦ b8)
+                i ← i + 2
+                continue
+            }
+        }
+
+        out.append(bs[i])
+        i ← i + 1
+    }
+
+    return out ↦ string ⊥ raw
+}
+
+@ public
+fn string_atom_text(sexp.Tree htree, int node_id) → string {
+    return unescape_hir_string(atom_text(htree, node_id))
+}
+
 fn def_band_base(string band) → int {
     switch band {
         case "builtin" { return DEF_BASE_BUILTIN }

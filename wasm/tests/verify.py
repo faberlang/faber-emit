@@ -63,6 +63,7 @@ def test_fixtures_parity():
             "maps_sets_text",
             "option_format_assert",
             "leftovers_inf_diag",
+            "control_for_escapes",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`

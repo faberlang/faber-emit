@@ -780,6 +780,10 @@ class WasmEmitter {
 
             if self.has_err() then return
         }
+
+        if bks.length() ≽ 3 and ¬hir.is_nil(self.htree, bks[2]) {
+            self.emit_expr_stmt(mut st, bks[2])
+        }
     }
 
     fn emit_stmt(mut FnState st, int stmt_node) → void {
@@ -856,6 +860,11 @@ class WasmEmitter {
         let int body ← eks[4]
         let string kind ← hir.head_sym(self.htree, body)
 
+        if kind ≡ "block" {
+            self.emit_block(mut st, body)
+            return
+        }
+
         if kind ≡ "if" {
             self.emit_if(mut st, body)
             return
@@ -904,14 +913,23 @@ class WasmEmitter {
         st.ctrl_depth ← st.ctrl_depth + 1
         self.emit_block(mut st, ks[2])
 
-        if ks.length() ≽ 4 and ¬hir.is_nil(self.htree, ks[3]) {
+        mut int else_node ← -1
+
+        if ks.length() ≽ 5 {
+            else_node ← ks[4]
+        }
+        elif ks.length() ≽ 4 {
+            else_node ← ks[3]
+        }
+
+        if else_node ≽ 0 and ¬hir.is_nil(self.htree, else_node) {
             st.op(binary.OP_ELSE)
 
-            if hir.head_sym(self.htree, ks[3]) ≡ "block" {
-                self.emit_block(mut st, ks[3])
+            if hir.head_sym(self.htree, else_node) ≡ "block" {
+                self.emit_block(mut st, else_node)
             }
             else {
-                self.emit_expr_stmt(mut st, ks[3])
+                self.emit_expr_stmt(mut st, else_node)
             }
         }
 
@@ -951,8 +969,20 @@ class WasmEmitter {
     fn emit_for(mut FnState st, int for_node) → void {
         let list<int> ks ← hir.kids_or_empty(self.htree, for_node)
 
-        if ks.length() ≺ 11 or hir.atom_text(self.htree, ks[1]) ≢ "range" {
-            self.set_err("wasm_unsupported_for", "for", "only `for range` loops are currently supported by faber-emit-wasm")
+        if ks.length() ≺ 12 {
+            self.set_err("wasm_unsupported_for", "for", "malformed for loop node in HIR")
+            return
+        }
+
+        let string mode ← hir.atom_text(self.htree, ks[1])
+
+        if mode ≡ "from" {
+            self.emit_for_from(mut st, ks)
+            return
+        }
+
+        if mode ≢ "range" {
+            self.set_err("wasm_unsupported_for", "for", "only `for range` and `for from` loops are currently supported by faber-emit-wasm")
             return
         }
 
@@ -1003,6 +1033,91 @@ class WasmEmitter {
         st.op(binary.OP_END)
 
         self.emit_range_advance(mut st, idx_loc, step_loc, asc_loc)
+        st.op(binary.OP_BR)
+        binary.write_u32(mut st.code, 0)
+        st.ctrl_depth ← st.ctrl_depth - 2
+        st.op(binary.OP_END)
+        st.op(binary.OP_END)
+    }
+
+    fn emit_for_from(mut FnState st, list<int> ks) → void {
+        let int var_def ← hir.decode_def_id(self.htree, ks[4])
+        let int elem_ty ← hir.parse_int_atom(self.htree, ks[6])
+        let int iter_expr ← ks[7]
+        let int body_block ← ks[11]
+        let list<int> ieks ← hir.kids_or_empty(self.htree, iter_expr)
+        let int iter_ty ← when ieks.length() ≽ 4 then hir.parse_int_atom(self.htree, ieks[3]) else -1
+
+        if self.type_kind(iter_ty) ≢ "array" {
+            self.set_err("wasm_unsupported_for", "for-from", "for-from iteration is currently supported on lists only")
+            return
+        }
+
+        let string ekind ← self.type_kind(elem_ty)
+
+        if self.refuse_unsupported_kind(ekind, «for-from elem ty §»(elem_ty)) then return
+
+        let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+        let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int item_wty ← self.wasm_val_type(elem_ty)
+        let int item_loc ← st.alloc_local(var_def, item_wty)
+        st.set_local_ty_id(var_def, elem_ty)
+
+        self.emit_expr(mut st, iter_expr)
+        st.local_set(arr_loc)
+        st.local_get(arr_loc)
+        st.call(self.mod.imp_array_length)
+        st.local_set(len_loc)
+        st.i64_const(0)
+        st.local_set(idx_loc)
+
+        st.op(binary.OP_BLOCK)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        let int break_d ← st.ctrl_depth
+        st.op(binary.OP_LOOP)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+
+        st.local_get(idx_loc)
+        st.local_get(len_loc)
+        st.op(binary.OP_I64_GE_S)
+        st.op(binary.OP_BR_IF)
+        binary.write_u32(mut st.code, 1)
+
+        st.local_get(arr_loc)
+        st.local_get(idx_loc)
+
+        if ekind ≡ "float" {
+            st.call(self.mod.imp_array_get_f64)
+        }
+        else {
+            st.call(self.mod.imp_array_get)
+
+            if item_wty ≡ binary.VAL_I32 {
+                st.op(binary.OP_I32_WRAP_I64)
+            }
+        }
+
+        st.local_set(item_loc)
+
+        st.op(binary.OP_BLOCK)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        let int cont_d ← st.ctrl_depth
+        st.break_depths.append(break_d)
+        st.cont_depths.append(cont_d)
+        self.emit_block(mut st, body_block)
+        st.break_depths ← pop_last(st.break_depths)
+        st.cont_depths ← pop_last(st.cont_depths)
+        st.ctrl_depth ← st.ctrl_depth - 1
+        st.op(binary.OP_END)
+
+        st.local_get(idx_loc)
+        st.i64_const(1)
+        st.op(binary.OP_I64_ADD)
+        st.local_set(idx_loc)
         st.op(binary.OP_BR)
         binary.write_u32(mut st.code, 0)
         st.ctrl_depth ← st.ctrl_depth - 2
@@ -1365,7 +1480,7 @@ class WasmEmitter {
         }
 
         if lkind ≡ "string" and iks.length() ≽ 2 {
-            self.emit_text_const(mut st, hir.atom_text(self.htree, iks[1]))
+            self.emit_text_const(mut st, hir.string_atom_text(self.htree, iks[1]))
             return
         }
 
@@ -1406,7 +1521,7 @@ class WasmEmitter {
         }
 
         if lkind ≡ "string" and iks.length() ≽ 2 {
-            self.emit_text_const(mut st, hir.atom_text(self.htree, iks[1]))
+            self.emit_text_const(mut st, hir.string_atom_text(self.htree, iks[1]))
             st.op(binary.OP_I64_EXTEND_I32_S)
             return true
         }
@@ -2318,7 +2433,7 @@ class WasmEmitter {
 
         if ks.length() ≺ 3 then return
 
-        let string tpl ← hir.atom_text(self.htree, ks[1])
+        let string tpl ← hir.string_atom_text(self.htree, ks[1])
         let list<int> aks ← hir.kids_or_empty(self.htree, ks[2])
         mut list<string> kinds ← []
 
@@ -2540,7 +2655,7 @@ class WasmEmitter {
             if hir.head_sym(self.htree, members[i]) ≢ "member" or mk.length() ≺ 4 then continue
 
             st.local_get(h_loc)
-            self.emit_text_const(mut st, hir.atom_text(self.htree, mk[2]))
+            self.emit_text_const(mut st, hir.string_atom_text(self.htree, mk[2]))
             st.op(binary.OP_I64_EXTEND_I32_S)
             self.emit_json_value(mut st, mk[3], vkind)
 
@@ -2570,7 +2685,7 @@ class WasmEmitter {
         }
 
         if vtag ≡ "string" and vks.length() ≽ 2 {
-            self.emit_text_const(mut st, hir.atom_text(self.htree, vks[1]))
+            self.emit_text_const(mut st, hir.string_atom_text(self.htree, vks[1]))
             return
         }
 
