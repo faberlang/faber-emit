@@ -202,6 +202,15 @@ main {
 }
 """), b"0 9 [0]\n", stderr=b"missing")
 
+    check(build(root, "optional_character", r"""
+main {
+    let string word ← "az"
+    let char ∪ none present ← word.get(1)
+    let char ∪ none absent ← word.get(3)
+    console.out ⇇ "§ § § §\n"(present ≡ null, present ≢ null, absent ≡ null, absent ≢ null)
+}
+"""), b"false true true false\n")
+
     check(build(root, "byte_windows", r"""
 main {
     let list<b8> sample ← [0, 11, 255]

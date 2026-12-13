@@ -676,7 +676,7 @@ class Emitter {
                 if op ≡ "ne" then return "(§ != §)"(self.expr(parts[2]), self.expr(parts[3]))
             }
             if left_type ≡ "tensor" and right_type ≡ "tensor" then return self.elementwise(ks[3], parts)
-            if ["optional-string", "optional-int"].contains(left_type) and right_type ≡ "none" {
+            if ["optional-string", "optional-int", "optional-char"].contains(left_type) and right_type ≡ "none" {
                 if op ≡ "eq" then return "(§ is §)"(self.expr(parts[2]), self.expr(parts[3]))
                 if op ≡ "ne" then return "(§ is not §)"(self.expr(parts[2]), self.expr(parts[3]))
             }
