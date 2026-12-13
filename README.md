@@ -20,6 +20,7 @@ Each workspace member lives at top-level `<target>/` with its own `faber.toml`:
 | `wgsl/` | `faber-emit-wgsl` | `+++ sexp hir` | Implemented |
 | `wasm/` | `faber-emit-wasm` | `+++ sexp hir` (`.wasm` + JS host) | Implemented |
 | [`stablehlo/`](stablehlo/) | `faber-emit-stablehlo` | `+++ sexp air` | Preview, emit only |
+| [`python/`](python/) | `faber-emit-python` | `+++ sexp hir` | Preview, scalar subset |
 | [`sexp/`](sexp/) | `faber-emit-sexp` | `+++ sexp hir` + `+++ sexp mir` | Racket validation subset |
 
 Wave-1 members (all implemented):

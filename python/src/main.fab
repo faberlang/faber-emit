@@ -1,0 +1,360 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:sexp"
+import from "norma:json"
+import from "norma:value"
+import from "./hir"
+import from "./protocol"
+
+fn read_file(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        throw "cannot read input"
+    }
+}
+
+fn package_document(string root) → string ⇥ string {
+    let json doc ← json.parse(read_file(root + "/package.json"))
+    let value data ↤ doc
+    let int version ↤ value.get(data, "version")
+    if version ≢ 1 then throw "unsupported package version"
+    let string entry ← value.require_string(data, "entry")
+    let list<value> modules ↤ value.get(data, "modules")
+    if modules.length() ≢ 1 then throw "multiple package modules are not supported"
+    let value row ← modules[0]
+    if value.require_string(row, "source") ≢ entry then throw "missing package entry"
+    let string file ← value.require_string(row, "document")
+    if file.contains("/") or file.contains("\\") or file.contains("..") then throw "invalid package document path"
+    return read_file(root + "/" + file)
+}
+
+fn section(string doc) → sexp.Tree ⇥ string {
+    mut bool active ← false
+    mut bool found ← false
+    mut list<string> lines ← []
+    for from doc.replace("\r\n", "\n").split("\n") let line {
+        if line.starts_with("+++") {
+            active ← line ≡ "+++ sexp hir"
+            let _ prefix ← "+++ sexp hir sha256:"
+            if line.starts_with("+++ sexp hir") and line ≢ "+++ sexp hir" {
+                if ¬ line.starts_with(prefix) or line.length() ≢ prefix.length() + 64 then throw "invalid HIR marker"
+                for from line[prefix.length() ‥ line.length()] let c {
+                    if ¬ "0123456789abcdef".contains(c ↦ string) then throw "invalid HIR digest"
+                }
+                active ← true
+            }
+            if active and found then throw "duplicate HIR section"
+            if active then found ← true
+        }
+        elif active {
+            lines.append(line)
+        }
+    }
+    if ¬ found then throw "missing HIR section"
+    do {
+        return sexp.parse(lines.join("\n"))
+    }
+    catch err {
+        throw sexp.describe(err)
+    }
+}
+
+fn literal(string raw) → string ⇥ string {
+    mut list<string> chars ← []
+    mut bool escaped ← false
+    for from raw let c {
+        let _ ch ← c ↦ string
+        if escaped {
+            if ch ≡ "n" then chars.append("\n")
+            elif ch ≡ "r" then chars.append("\r")
+            elif ch ≡ "t" then chars.append("\t")
+            elif ["\\", «"», "§"].contains(ch) then chars.append(ch)
+            else {
+                throw "unsupported string escape"
+            }
+            escaped ← false
+        }
+        elif ch ≡ "\\" then escaped ← true
+        else {
+            chars.append(ch)
+        }
+    }
+    if escaped then throw "incomplete string escape"
+    let _ value ← chars.join("")
+    return «"§"»(value.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
+}
+
+class Emitter {
+    let sexp.Tree tree
+    mut map<string, string> names
+    mut int console_def
+
+    fn kids(int id) → list<int> {
+        return hir.kids_or_empty(self.tree, id)
+    }
+
+    fn tag(int id) → string {
+        return hir.head_sym(self.tree, id)
+    }
+
+    fn atom(int id) → string {
+        return hir.atom_text(self.tree, id)
+    }
+
+    fn name(int id) → string ⇥ string {
+        let int def ← hir.decode_def_id(self.tree, id)
+        let string key ← "§"(def)
+        if def ≺ 0 or ¬ self.names.has(key) then throw "unresolved definition"
+        return self.names[key]
+    }
+
+    fn bind(int id) → string ⇥ string {
+        let int def ← hir.decode_def_id(self.tree, id)
+        if def ≺ 0 then throw "invalid definition"
+        let string key ← "§"(def)
+        let string name ← "fab_§"(def)
+        self.names[key] ← name
+        return name
+    }
+
+    fn type_name(int id) → string {
+        let _ types ← hir.extract_type_nodes(self.tree, self.tree.root)
+        let _ ty ← hir.resolve_alias_node(self.tree, types, id)
+        let _ ks ← self.kids(ty)
+        if self.tag(ty) ≡ "primitive" and ks.length() ≽ 2 then return self.atom(ks[1])
+        return ""
+    }
+
+    fn expr_type(int node) → string {
+        let _ ks ← self.kids(node)
+        if ks.length() ≺ 4 then return ""
+        return self.type_name(hir.parse_int_atom(self.tree, ks[3]))
+    }
+
+    fn expr(int node) → string ⇥ string {
+        let _ ks ← self.kids(node)
+        if self.tag(node) ≢ "expression" or ks.length() ≺ 5 then throw "malformed expression"
+        let _ kind ← ks[4]
+        let _ parts ← self.kids(kind)
+        let _ tag ← self.tag(kind)
+        if tag ≡ "literal" and parts.length() ≽ 2 {
+            let _ lit ← self.kids(parts[1])
+            if lit.length() ≺ 2 then throw "malformed literal"
+            let _ ty ← self.tag(parts[1])
+            let _ raw ← self.atom(lit[1])
+            if ty ≡ "int" {
+                let int n ↤ raw
+                return "§"(n)
+            }
+            if ty ≡ "string" or ty ≡ "text" then return literal(raw)
+            if ty ≡ "bool" then return when hir.parse_bool_atom(self.tree, lit[1]) then "True" else "False"
+            throw "unsupported literal " + ty
+        }
+        if tag ≡ "format-call" and parts.length() ≽ 3 {
+            let _ args ← self.kids(parts[2])
+            if self.atom(parts[1]) ≢ "§\\n" or args.length() ≢ 2 or self.expr_type(args[1]) ≢ "string" then throw "unsupported format template"
+            return "(§ + \"\\n\")"(self.expr(args[1]))
+        }
+        if tag ≡ "path" and parts.length() ≽ 2 then return self.name(parts[1])
+        if tag ≡ "conversion" and parts.length() ≽ 7 {
+            # The supported implicit conversion is the integer store boundary.
+            if self.kids(parts[3]).length() ≢ 1 or ¬ hir.is_nil(self.tree, parts[4]) or ¬ hir.is_nil(self.tree, parts[5]) then throw "unsupported conversion policy"
+            let _ types ← hir.extract_type_nodes(self.tree, self.tree.root)
+            let int target ← hir.parse_int_atom(self.tree, parts[2])
+            let int ty ← hir.resolve_alias_node(self.tree, types, target)
+            let _ tks ← self.kids(ty)
+            if self.tag(ty) ≢ "primitive" or tks.length() ≺ 2 or self.atom(tks[1]) ≢ "int" then throw "unsupported conversion"
+            return "_faber_i64(§)"(self.expr(parts[1]))
+        }
+        if tag ≡ "binary" and parts.length() ≽ 4 {
+            let _ op ← self.atom(parts[1])
+            let _ left_type ← self.expr_type(parts[2])
+            let _ right_type ← self.expr_type(parts[3])
+            if left_type ≢ right_type or ¬ ["int", "bool"].contains(left_type) then throw "unsupported binary operand type"
+            if ["add", "sub", "mul", "lt", "le", "gt", "ge"].contains(op) and left_type ≢ "int" then throw "unsupported arithmetic type"
+            if ["and", "or"].contains(op) and left_type ≢ "bool" then throw "unsupported logical type"
+            let _ a ← self.expr(parts[2])
+            let _ b ← self.expr(parts[3])
+            if ["add", "sub", "mul"].contains(op) {
+                let _ types ← hir.extract_type_nodes(self.tree, self.tree.root)
+                let _ result_type ← hir.resolve_alias_node(self.tree, types, hir.parse_int_atom(self.tree, ks[3]))
+                let _ result ← self.kids(result_type)
+                if self.tag(result_type) ≢ "sized-numeric" or result.length() ≺ 3 or self.atom(result[1]) ≢ "int" then throw "unsupported arithmetic result type"
+                let _ width ← self.kids(result[2])
+                if self.tag(result[2]) ≢ "signed-bits" or width.length() ≺ 2 or self.atom(width[1]) ≢ "128" then throw "unsupported arithmetic width"
+                if op ≡ "add" then return "((§) + (§))"(a, b)
+                if op ≡ "sub" then return "((§) - (§))"(a, b)
+                return "((§) * (§))"(a, b)
+            }
+            if op ≡ "eq" then return "((§) == (§))"(a, b)
+            if op ≡ "ne" then return "((§) != (§))"(a, b)
+            if op ≡ "lt" then return "((§) < (§))"(a, b)
+            if op ≡ "le" then return "((§) <= (§))"(a, b)
+            if op ≡ "gt" then return "((§) > (§))"(a, b)
+            if op ≡ "ge" then return "((§) >= (§))"(a, b)
+            if op ≡ "and" then return "((§) and (§))"(a, b)
+            if op ≡ "or" then return "((§) or (§))"(a, b)
+            throw "unsupported binary operator " + op
+        }
+        if tag ≡ "call" and parts.length() ≽ 4 {
+            let _ args ← self.kids(parts[3])
+            mut list<string> values ← []
+            for range 1 ‥ args.length() let i {
+                let _ arg ← self.kids(args[i])
+                if arg.length() ≺ 5 or self.atom(arg[2]) ≢ "#false" then throw "unsupported call argument"
+                values.append(self.expr(arg[4]))
+            }
+            return "§(§)"(self.expr(parts[1]), values.join(", "))
+        }
+        throw "unsupported expression " + tag
+    }
+
+    fn block(int node, string indent) → list<string> ⇥ string {
+        let _ ks ← self.kids(node)
+        if self.tag(node) ≢ "block" or ks.length() ≺ 3 then throw "malformed block"
+        if ¬ hir.is_nil(self.tree, ks[2]) then throw "unsupported block value"
+        let _ statements ← self.kids(ks[1])
+        mut list<string> out ← []
+        for range 1 ‥ statements.length() let i {
+            let _ st ← self.kids(statements[i])
+            if st.length() ≺ 4 then throw "malformed statement"
+            let _ body ← st[3]
+            let _ parts ← self.kids(body)
+            let _ tag ← self.tag(body)
+            if tag ≡ "return" and parts.length() ≽ 2 {
+                if hir.is_nil(self.tree, parts[1]) then out.append(indent + "return")
+                else {
+                    out.append("§return §"(indent, self.expr(parts[1])))
+                }
+            }
+            elif tag ≡ "local-statement" and parts.length() ≽ 2 {
+                let _ local ← self.kids(parts[1])
+                if local.length() ≺ 6 then throw "malformed local"
+                if ¬ ["int", "bool", "string"].contains(self.type_name(hir.parse_int_atom(self.tree, local[3]))) then throw "unsupported local type"
+                let _ val ← self.expr(local[4])
+                let _ name ← self.bind(local[1])
+                out.append("§§ = §"(indent, name, val))
+            }
+            elif tag ≡ "expr" and parts.length() ≽ 2 {
+                let _ expr ← self.kids(parts[1])
+                if expr.length() ≺ 5 then throw "malformed expression statement"
+                let _ sink ← self.kids(expr[4])
+                if self.tag(expr[4]) ≢ "sink-into" or sink.length() ≺ 3 then throw "unsupported expression statement"
+                let _ target ← self.kids(sink[1])
+                if target.length() ≺ 5 then throw "invalid sink"
+                let _ field ← self.kids(target[4])
+                if self.tag(target[4]) ≢ "field" or field.length() ≺ 3 then throw "unsupported sink"
+                let _ base ← self.kids(field[1])
+                if base.length() ≺ 5 then throw "invalid sink base"
+                let _ path ← self.kids(base[4])
+                if self.tag(base[4]) ≢ "path" or path.length() ≺ 2 or hir.decode_def_id(self.tree, path[1]) ≢ self.console_def then throw "unsupported sink provider"
+                let _ channel ← self.atom(field[2])
+                if ¬ ["out", "err"].contains(channel) then throw "unsupported console channel"
+                if self.expr_type(sink[2]) ≢ "string" then throw "unsupported sink value type"
+                let _ stream ← when channel ≡ "out" then "stdout" else "stderr"
+                out.append("§sys.§.write(§)"(indent, stream, self.expr(sink[2])))
+            }
+            else {
+                throw "unsupported statement " + tag
+            }
+        }
+        if out.length() ≡ 0 then out.append(indent + "pass")
+        return out
+    }
+}
+
+fn translate(string document) → string ⇥ string {
+    let _ tree ← section(document)
+    let _ root ← tree.root
+    if hir.head_sym(tree, root) ≢ "artifact" then throw "expected HIR artifact"
+    let _ header ← hir.find_child_by_tag(tree, root, "header")
+    let _ hks ← hir.kids_or_empty(tree, header)
+    if hks.length() ≺ 2 or hir.atom_text(tree, hks[1]) ≢ "161" then throw "unsupported HIR schema"
+    let _ module ← hir.find_child_by_tag(tree, root, "module")
+    let _ mks ← hir.kids_or_empty(tree, module)
+    if mks.length() ≺ 6 then throw "malformed module"
+    if ¬ hir.is_nil(tree, mks[4]) or hir.parse_bool_atom(tree, mks[5]) then throw "entry arguments or async are unsupported"
+    if hir.kids_or_empty(tree, mks[3]).length() ≢ 1 then throw "unsupported entry annotations"
+    mut Emitter em ← Emitter { tree ← tree, names ← {}, console_def ← -1 }
+    let _ items ← em.kids(mks[1])
+    for range 1 ‥ items.length() let i {
+        let _ item ← em.kids(items[i])
+        if item.length() ≺ 5 then throw "malformed module item"
+        if em.tag(item[4]) ≡ "function" {
+            let _ ? ← em.bind(item[2])
+        }
+        elif em.tag(item[4]) ≡ "import" {
+            let _ imp ← em.kids(item[4])
+            if imp.length() ≺ 4 or em.atom(imp[1]) ≢ "norma:console" then throw "unsupported import"
+            let _ bindings ← em.kids(imp[3])
+            if bindings.length() ≢ 2 then throw "unsupported console import"
+            let _ binding ← em.kids(bindings[1])
+            if binding.length() ≺ 3 or em.atom(binding[2]) ≢ "console" then throw "unsupported console binding"
+            em.console_def ← hir.decode_def_id(tree, binding[1])
+        }
+        else {
+            throw "unsupported module item"
+        }
+    }
+    mut list<string> out ← ["#!/usr/bin/env python3", "# Generated by faber-emit-python", "import sys", "def _faber_i64(value):\n    if not -(1 << 63) <= value < (1 << 63):\n        raise OverflowError('integer overflow')\n    return value", ""]
+    for range 1 ‥ items.length() let i {
+        let _ item ← em.kids(items[i])
+        if em.tag(item[4]) ≡ "import" then continue
+        let _ fnparts ← em.kids(item[4])
+        if fnparts.length() ≺ 10 or em.atom(fnparts[8]) ≢ "sync-finite" then throw "unsupported function"
+        if ¬ hir.is_nil(tree, fnparts[6]) then throw "unsupported function error channel"
+        if em.kids(item[3]).length() ≢ 1 or em.kids(fnparts[2]).length() ≢ 1 then throw "unsupported function annotations or generics"
+        if ¬ ["int", "bool", "string", "void"].contains(em.type_name(hir.parse_int_atom(tree, fnparts[5]))) then throw "unsupported return type"
+        let _ params ← em.kids(fnparts[3])
+        mut list<string> names ← []
+        for range 1 ‥ params.length() let j {
+            let _ param ← em.kids(params[j])
+            if param.length() ≺ 6 or em.atom(param[4]) ≢ "owned" then throw "unsupported parameter mode"
+            if ¬ ["int", "bool", "string"].contains(em.type_name(hir.parse_int_atom(tree, param[3]))) then throw "unsupported parameter type"
+            names.append(em.bind(param[1]))
+        }
+        out.append("def §(§):"(em.name(item[2]), names.join(", ")))
+        for from em.block(fnparts[7], "    ") let line {
+            out.append(line)
+        }
+        out.append("")
+    }
+    if hir.is_nil(tree, mks[2]) then throw "missing entry"
+    out.append("def main():")
+    for from em.block(mks[2], "    ") let line {
+        out.append(line)
+    }
+    out.append("\nif __name__ == '__main__':\n    main()\n")
+    return out.join("\n")
+}
+
+main {
+    let _ args ← process.argv()
+    if args.length() ≡ 1 and ["capabilities", "--capabilities"].contains(args[0]) {
+        console.write_line(protocol.capabilities_json())
+        process.exit_process(0)
+    }
+    if args.length() ≺ 1 or args.length() ≻ 2 or ¬ ["emit", "build"].contains(args[0]) then process.exit_process(64)
+    do {
+        mut string doc ← ""
+        if args.length() ≡ 2 and args[1] ≢ "-" {
+            doc ← when fs.is_directory(args[1]) then package_document(args[1]) else read_file(args[1])
+        }
+        else {
+            doc ← protocol.read_all_stdin()
+        }
+        console.write_partial(translate(doc))
+    }
+    catch err {
+        protocol.write_refusal("refusal", "unsupported", "python_unsupported", "hir", "§"(err))
+        process.exit_process(2)
+    }
+}
