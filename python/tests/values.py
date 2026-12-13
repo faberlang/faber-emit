@@ -211,6 +211,49 @@ main {
 }
 """), b"false true true false\n")
 
+    check(build(root, "indexed_pairs", r"""
+main {
+    let list<int> left ← [5, 7]
+    let list<int> right ← [4, 9]
+    for from left with right at [i] let mut a with b {
+        a ← a + b
+        console.out ⇇ "§=§ "(i, a)
+    }
+    console.out ⇇ "§\n"(left)
+}
+"""), b"0=9 1=16 [5, 7]\n")
+
+    check(build(root, "windows", r'''
+main {
+    let string text ← "aø🌿yz"
+    let int stride ← 2
+    let list<int> data ← [8, 6, 4, 2]
+    console.out ⇇ "§ § §\n"(text[1 … 4 step stride], text[2 ‥ 3], data[1 ‥ 3])
+}
+'''), "øy 🌿 [6, 4]\n".encode())
+
+    check(build(root, "bad_window", r'''
+main {
+    let string text ← "world"
+    console.out ⇇ text[4 ‥ 2]
+}
+'''), b"", status=70, stderr="error: text range 4‥2 outside 0‥5\n".encode())
+
+    check(build(root, "typed_cells", r'''
+fn add_once(mut tf32[3] samples) {
+    samples ← samples + samples
+}
+main {
+    let list<f32> raw ← [3.0, 0.5, -2.0]
+    mut tf32[3] samples ← raw ↦ tensor<f32, [3]>
+    add_once(mut samples)
+    for from samples let item { console.out ⇇ "§ "(item) }
+    mut ti32[2, 2] counts ← ti32[2, 2] {}
+    counts[[1, 0]] ← 16777217
+    console.out ⇇ "§\n"(counts[[1, 0]])
+}
+'''), b"6.0 1.0 -4.0 16777217\n")
+
     check(build(root, "byte_windows", r"""
 main {
     let list<b8> sample ← [0, 11, 255]

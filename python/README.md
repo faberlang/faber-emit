@@ -26,7 +26,7 @@ remain separate refusals.
 | Control flow | Branches, ranges, filtered and guarded loops, lockstep iteration, async functions and awaited bindings |
 | Data and calls | Generic functions, closures, mutable arguments, records, classes, tagged unions, pattern matching, error handlers and lazy defaults |
 | Input and output | Console sinks, line input, Unicode indexing and slices, boolean flags, text operands, aliases and subcommands |
-| Tensors | Fixed-shape f32 construction, indexed access, elementwise operations, sum, mean and two-dimensional matrix multiplication |
+| Tensors | Fixed-shape scalar iteration and indexed stores, f32 elementwise operations, sum, mean and two-dimensional matrix multiplication |
 
 The plugin reads version 1 package graphs, including transitive dependencies,
 selective imports, renamed classes, integer literal constants and namespace-qualified function values. It links modules
