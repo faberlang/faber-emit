@@ -17,6 +17,7 @@ import from "./hir"
 import from "./support"
 import from "./command"
 import from "./protocol"
+import from "./layout"
 
 fn read_file(string path) → string ⇥ string {
     do {
@@ -49,11 +50,12 @@ fn import_table(list<value> edges, map<string, string> owners, string entry) →
     return imports
 }
 
-fn package_script(string root) → string ⇥ string {
+fn package_script(string root, bool split_files) → string ⇥ string {
     let _ wire ← read_file(root + "/package.json")
     mut list<string> sources ← []
     mut list<package.DocumentHandle> documents ← []
     mut list<list<value>> imports_by_module ← []
+    mut list<list<string>> identities ← []
     mut string entry ← ""
     do {
         let _ limits ← package.Limits { bytes = 16777216, modules = 4096, imports = 65536, providers = 65536 }
@@ -61,6 +63,7 @@ fn package_script(string root) → string ⇥ string {
         entry ← package.entry(graph) ↦ string ⊥ ""
         if package.device(graph).length() ≢ 0 then throw "unsupported device document"
         for from package.modules(graph) let row {
+            identities.append(package.module_segments(row))
             sources.append(package.module_source(row))
             documents.append(package.module_document(row))
             imports_by_module.append(package.module_imports(row))
@@ -80,6 +83,14 @@ fn package_script(string root) → string ⇥ string {
         if sources[i] ≡ entry then start ← i
     }
     if start ≺ 0 then throw "missing package entry"
+    mut list<string> files ← []
+    mut map<string, string> names ← {}
+    let _ separate ← split_files and sources.length() ≻ 1
+    if separate {
+        let _ shared ← support.prelude() + "\nFaberError = _Failure\n__all__ = [k for k in globals() if not k.startswith('__')]\n"
+        files.append(layout.artifact("_faber_error.py", shared))
+        names ← layout.module_names(sources, identities, start)
+    }
     for ∞ {
         let _ previous ← libraries.length()
         if previous + 1 ≡ sources.length() then break
@@ -96,13 +107,22 @@ fn package_script(string root) → string ⇥ string {
             let _ imports ← import_table(imports_by_module[i], owners, entry)
             let _ prefix ← "m§_"(i)
             let _ unit_text ← read_unit(root, documents[i])
-            libraries.append(translate(unit_text, prefix, imports, mut exports, ""))
+            let _ body ← translate(unit_text, prefix, imports, mut exports, "", false)
+            libraries.append(body)
+            if separate {
+                let _ path ← layout.filename(names[sources[i]], sources[i])
+                files.append(layout.artifact(path, layout.dependencies(imports_by_module[i], names) + body))
+            }
             owners[sources[i]] ← prefix
         }
         if previous ≡ libraries.length() then throw "cyclic or unresolved module dependency"
     }
     let _ imports ← import_table(imports_by_module[start], owners, entry)
-    return translate(read_unit(root, documents[start]), "", imports, mut exports, libraries.join("\n"))
+    let _ preface ← when separate then layout.dependencies(imports_by_module[start], names) else libraries.join("\n")
+    let _ script ← translate(read_unit(root, documents[start]), "", imports, mut exports, preface, separate)
+    if ¬ split_files then return script
+    files.append(layout.artifact("main.py", script))
+    return «{"entry":"main.py","files":[§]}»(files.join(","))
 }
 
 fn section(string doc) → sexp.Tree ⇥ string {
@@ -141,8 +161,7 @@ fn literal(string raw) → string ⇥ string {
         }
     }
     if escaped then throw "incomplete string escape"
-    let _ value ← chars.join("")
-    return «"§"»(value.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
+    return protocol.json_escape(chars.join(""))
 }
 
 class Emitter {
@@ -194,6 +213,7 @@ class Emitter {
         let _ types ← self.types
         let _ ty ← hir.resolve_alias_node(self.tree, types, id)
         let _ ks ← self.kids(ty)
+        if self.tag(ty) ≡ "bits" and ks.length() ≡ 2 and self.atom(ks[1]) ≡ "b8" then return "b8"
         if self.tag(ty) ≡ "bounded-array" then return "bounded-array"
         if self.tag(ty) ≡ "applied" and ks.length() ≽ 3 {
             let _ base ← self.type_node(ks[1])
@@ -217,6 +237,7 @@ class Emitter {
             if self.tag(inner) ≡ "primitive" and fields.length() ≡ 2 {
                 if self.atom(fields[1]) ≡ "string" then return "optional-string"
                 if self.atom(fields[1]) ≡ "int" then return "optional-int"
+                if self.atom(fields[1]) ≡ "char" then return "optional-char"
             }
         }
         if self.tag(ty) ≡ "primitive" and ks.length() ≽ 2 then return self.atom(ks[1])
@@ -522,6 +543,10 @@ class Emitter {
         let _ kind ← ks[4]
         let _ parts ← self.kids(kind)
         let _ tag ← self.tag(kind)
+        if tag ≡ "return-await" {
+            if ¬ self.async_context or parts.length() ≢ 2 then throw "invalid return await"
+            return "(await §)"(self.expr(parts[1]))
+        }
         if tag ≡ "ascribe" then return self.construct(parts)
         if tag ≡ "field" and parts.length() ≡ 3 {
             let _ base ← self.kids(parts[1])
@@ -575,9 +600,13 @@ class Emitter {
                     if ¬ "0123456789".contains(c ↦ string) then throw "invalid integer digit"
                 }
                 if raw.length() ≻ 1 and raw.starts_with("0") then throw "noncanonical integer"
+                if self.expr_type(node) ≡ "b8" {
+                    if raw.length() ≻ 3 or (raw ↦ int ⊥ 256) ≻ 255 then throw "invalid byte"
+                    return "_Byte(§)"(raw)
+                }
                 return raw
             }
-            if ty ≡ "string" or ty ≡ "text" then return literal(raw)
+            if ["string", "text", "ascii", "char"].contains(ty) then return literal(raw)
             if ty ≡ "bool" {
                 if raw ≢ "#true" and raw ≢ "#false" then throw "invalid boolean"
                 return when raw ≡ "#true" then "True" else "False"
@@ -621,6 +650,7 @@ class Emitter {
         if tag ≡ "conversion" and parts.length() ≽ 7 {
             if self.kids(parts[3]).length() ≢ 1 or ¬ hir.is_nil(self.tree, parts[4]) or ¬ hir.is_nil(self.tree, parts[5]) then throw "unsupported conversion policy"
             let int target ← hir.parse_int_atom(self.tree, parts[2])
+            if self.type_name(target) ≡ "string" and self.operand_type(parts[1]) ≡ "char" then return self.expr(parts[1])
             if self.type_name(target) ≡ "tensor" {
                 if self.expr_type(parts[1]) ≢ "array" then throw "unsupported tensor conversion"
                 let _ source ← self.kids(parts[1])
@@ -638,8 +668,15 @@ class Emitter {
             elif op ≡ "gt-eq" then op ← "ge"
             let _ left_type ← self.operand_type(parts[2])
             let _ right_type ← self.operand_type(parts[3])
+            if op ≡ "coalesce" and ["optional-int", "optional-string", "optional-char"].contains(left_type) {
+                return "(lambda _item: _item if _item is not None else §)(§)"(self.expr(parts[3]), self.expr(parts[2]))
+            }
+            if left_type ≡ "string" and right_type ≡ "string" {
+                if op ≡ "eq" then return "(§ == §)"(self.expr(parts[2]), self.expr(parts[3]))
+                if op ≡ "ne" then return "(§ != §)"(self.expr(parts[2]), self.expr(parts[3]))
+            }
             if left_type ≡ "tensor" and right_type ≡ "tensor" then return self.elementwise(ks[3], parts)
-            if ["optional-string", "optional-int"].contains(left_type) and right_type ≡ "none" {
+            if ["optional-string", "optional-int", "optional-char"].contains(left_type) and right_type ≡ "none" {
                 if op ≡ "eq" then return "(§ is §)"(self.expr(parts[2]), self.expr(parts[3]))
                 if op ≡ "ne" then return "(§ is not §)"(self.expr(parts[2]), self.expr(parts[3]))
             }
@@ -878,6 +915,7 @@ class Emitter {
         if kind ≡ "string" {
             let _ args ← self.arguments(parts[4])
             let _ base ← self.expr(parts[1])
+            if operation ≡ "accipe" and args.length() ≡ 1 then return "_lookup(§, §)"(base, args[0])
             if operation ≡ "longitudo" and args.length() ≡ 0 then return "len(§)"(base)
             if operation ≡ "sectio" and args.length() ≡ 2 then return "_slice(§, §, §)"(base, args[0], args[1])
             throw "unsupported string method"
@@ -894,7 +932,9 @@ class Emitter {
                 if list_type.length() ≢ 2 or self.type_name(hir.parse_int_atom(self.tree, list_type[1])) ≢ "int" then throw "unsupported sum"
                 return "_sum(§)"(base)
             }
+            if operation ≡ "accipe" and args.length() ≡ 1 then return "_lookup(§, §)"(base, args[0])
             if operation ≡ "longitudo" and args.length() ≡ 0 then return "len(§)"(base)
+            if operation ≡ "sectio" and args.length() ≡ 2 then return "_slice(§, §, §)"(base, args[0], args[1])
             if operation ≡ "apud" and args.length() ≡ 1 then return "_at(§, §)"(base, args[0])
             if operation ≡ "vacua" and args.length() ≡ 0 then return "(not §)"(base)
             if operation ≡ "appende" and args.length() ≡ 1 then return "§.append(§)"(base, args[0])
@@ -941,7 +981,7 @@ class Emitter {
             self.entry_plan ← ""
             return [line]
         }
-        if ¬ ["int", "bool", "string", "optional-string", "optional-int", "char", "array", "bounded-array", "f32", "f64", "d64", "func", "param", "record", "struct", "enum", "union", "tensor"].contains(self.type_name(hir.parse_int_atom(self.tree, local[3]))) then throw "unsupported local type"
+        if ¬ ["int", "bool", "string", "optional-string", "optional-int", "optional-char", "char", "array", "bounded-array", "f32", "f64", "d64", "func", "param", "record", "struct", "enum", "union", "tensor"].contains(self.type_name(hir.parse_int_atom(self.tree, local[3]))) then throw "unsupported local type"
         let _ expr ← self.kids(local[4])
         if expr.length() ≢ 5 then throw "unsupported uninitialized local"
         if self.tag(expr[4]) ≡ "closure" {
@@ -1014,7 +1054,7 @@ class Emitter {
         if self.tag(node) ≡ "for" {
             if parts.length() ≢ 13 or ¬ hir.is_nil(self.tree, parts[3]) or self.atom(parts[8]) ≢ "0" or self.atom(parts[12]) ≢ "#false" then throw "unsupported iteration policy"
             if self.atom(parts[1]) ≡ "range" then source ← self.range_source(parts[7], false)
-            elif self.atom(parts[1]) ≡ "from" and self.operand_type(parts[7]) ≡ "array" then source ← self.expr(parts[7])
+            elif self.atom(parts[1]) ≡ "from" and ["string", "array"].contains(self.operand_type(parts[7])) then source ← self.expr(parts[7])
             else {
                 throw "unsupported loop source"
             }
@@ -1218,7 +1258,7 @@ class Emitter {
     }
 }
 
-fn translate(string unit_text, string prefix, map<string, string> imports, mut map<string, string> exports, string libraries) → string ⇥ string {
+fn translate(string unit_text, string prefix, map<string, string> imports, mut map<string, string> exports, string libraries, bool shared_runtime) → string ⇥ string {
     let _ tree ← section(unit_text)
     let _ root ← tree.root
     if hir.head_sym(tree, root) ≢ "artifact" then throw "expected HIR artifact"
@@ -1298,7 +1338,8 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
     }
     mut list<string> out ← []
     if prefix ≡ "" {
-        out ← ["#!/usr/bin/env python3", "# Generated by faber-emit-python", support.prelude(), ""]
+        out ← ["#!/usr/bin/env python3", "# Generated by faber-emit-python", ""]
+        if ¬ shared_runtime then out.append(support.prelude())
         if libraries ≢ "" then out.append(libraries)
     }
     for range 1 ‥ items.length() let i {
@@ -1360,12 +1401,13 @@ main {
         console.write_line(protocol.capabilities_json())
         process.exit_process(0)
     }
-    if args.length() ≺ 1 or args.length() ≻ 2 or ¬ ["emit", "build"].contains(args[0]) then process.exit_process(64)
+    if args.length() ≺ 1 or args.length() ≻ 2 or ¬ ["emit", "build", "build-files"].contains(args[0]) then process.exit_process(64)
     do {
+        if args[0] ≡ "build-files" and (args.length() ≢ 2 or ¬ fs.is_directory(args[1])) then throw "expected package"
         mut string doc ← ""
         if args.length() ≡ 2 and args[1] ≢ "-" {
             if fs.is_directory(args[1]) {
-                console.write_partial(package_script(args[1]))
+                console.write_partial(package_script(args[1], args[0] ≡ "build-files"))
                 process.exit_process(0)
             }
             doc ← read_file(args[1])
@@ -1374,7 +1416,7 @@ main {
             doc ← protocol.read_all_stdin()
         }
         mut map<string, string> exports ← {}
-        console.write_partial(translate(doc, "", {}, mut exports, ""))
+        console.write_partial(translate(doc, "", {}, mut exports, "", false))
     }
     catch err {
         protocol.write_refusal("refusal", "unsupported", "python_unsupported", "hir", "§"(err))

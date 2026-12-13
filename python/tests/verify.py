@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     caps = json.loads(run(PLUGIN, "capabilities").stdout)
     assert caps["schema_versions"] == {"hir": 164}
+    assert caps["package_files_v1"]
     assert caps["supports_package"] and caps["supports_build"]
     assert caps["distinct_build_verb"] and not caps["supports_run"]
     source = root / "main.fab"
@@ -125,6 +126,7 @@ main {
 
     # Probe dispatch without assuming the compiler has released this target.
     caps["target"] = "pyprobe"
+    caps.pop("package_files_v1")  # Exercise the original single-artifact negotiation.
     probe = root / "faber-emit-pyprobe"
     probe.write_text('''#!/bin/sh
 set -eu
@@ -182,6 +184,30 @@ main {
     metadata = bundle / "package.json"
     manifest = json.loads(metadata.read_text())
     assert len(manifest["modules"]) == 3
+    def package_files(directory, expected, stdout):
+        result = json.loads(run(PLUGIN, "build-files", directory).stdout)
+        assert result["entry"] == "main.py"
+        assert sorted(f["path"] for f in result["files"]) == sorted(expected)
+        with tempfile.TemporaryDirectory() as temp:
+            for item in result["files"]:
+                file = Path(temp) / item["path"]
+                file.parent.mkdir(exist_ok=True, parents=True)
+                file.write_text(item["text"])
+            assert run("python3", Path(temp) / "main.py").stdout == stdout
+
+    package_files(bundle, ["main.py", "_faber_error.py", "first.py", "second.py"], "11/12\n")
+    siblings = [row for row in manifest["modules"] if row["source"] != manifest["entry"]]
+    original = [row["segments"] for row in siblings]
+    for a, b in [(["my-mod"], ["my_mod"]), (["main"], ["other"]),
+                 (["same"], ["Same"]), (["unit"], ["unit", "sub"]), ([".."], ["other"]), (["x/y"], ["other"])]:
+        siblings[0]["segments"], siblings[1]["segments"] = a, b
+        metadata.write_text(json.dumps(manifest))
+        result = run(PLUGIN, "build-files", bundle, status=2)
+        assert not result.stdout and json.loads(result.stderr)["issue"] == "python_unsupported"
+    siblings[0]["segments"], siblings[1]["segments"] = ["io"], ["sub", "class"]
+    metadata.write_text(json.dumps(manifest))
+    package_files(bundle, ["main.py", "_faber_error.py", "_faber_io.py", "sub/class_.py"], "11/12\n")
+    siblings[0]["segments"], siblings[1]["segments"] = original
     manifest["modules"].reverse()
     metadata.write_text(json.dumps(manifest))
     script.write_text(run(PLUGIN, "emit", bundle).stdout)
@@ -221,6 +247,7 @@ main { console.out ⇇ "§\n"(second.nested(10)) }
     script.write_text(linked.stdout)
     assert run("python3", script).stdout == "11\n"
     assert run(FABER, "run", package).stdout == "11\n"
+    package_files(chain, ["main.py", "_faber_error.py", "first.py", "second.py"], "11\n")
     metadata = chain / "package.json"
     graph = json.loads(metadata.read_text())
     first = next(m for m in graph["modules"] if m["source"].endswith("first.fab"))
@@ -229,6 +256,33 @@ main { console.out ⇇ "§\n"(second.nested(10)) }
     metadata.write_text(json.dumps(graph))
     result = run(PLUGIN, "build", chain, status=2)
     assert not result.stdout and json.loads(result.stderr)["issue"] == "python_unsupported"
+
+    assert json.loads(run(PLUGIN, "build-files", chain, status=2).stderr)["kind"] == "refusal"
+
+    # A failure thrown from a sibling must share the handler's class.
+    (package / "src/first.fab").write_text("""module first
+@ public
+fn accept(int code) → int ⇥ string {
+    if code ≺ 1 { throw «size "small"» }
+    return code
+}
+""")
+    (package / "src/main.fab").write_text(r"""import from "norma:console"
+import from "./first"
+main {
+    do { console.out ⇇ "§\n"(first.accept(0)) }
+    catch reason { console.out ⇇ reason }
+}
+""")
+    cross = root / "cross"
+    env["CAPTURE"] = str(cross)
+    run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    package_files(cross, ["main.py", "_faber_error.py", "first.py"], 'size "small"')
+    # Check the decoded source, including quotes and backslash escapes.
+    decoded = json.loads(run(PLUGIN, "build-files", cross).stdout)
+    files = {item["path"]: item["text"] for item in decoded["files"]}
+    assert r'"size \"small\""' in files["first.py"]
+    assert r'"\n"' in files["main.py"]
 
     corpus = os.environ.get("FABER_CORPUS")
     if corpus:

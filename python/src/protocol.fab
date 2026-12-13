@@ -9,7 +9,7 @@ import from "norma:console"
 
 @ public
 fn capabilities_json() → string {
-    return «{↵  "protocol_version": 1,↵  "target": "python",↵  "description": "Pure-Faber Python source emitter consuming +++ sexp hir",↵  "output_extension": "py",↵  "supports_package": true,↵  "supports_build": true,↵  "supports_run": false,↵  "distinct_build_verb": true,↵  "input_tiers": ["hir"],↵  "schema_versions": {"hir": 164}↵}»
+    return «{↵  "protocol_version": 1,↵  "target": "python",↵  "description": "Pure-Faber Python source emitter consuming +++ sexp hir",↵  "output_extension": "py",↵  "supports_package": true,↵  "supports_build": true,↵  "package_files_v1": true,↵  "supports_run": false,↵  "distinct_build_verb": true,↵  "input_tiers": ["hir"],↵  "schema_versions": {"hir": 164}↵}»
 }
 
 @ public
@@ -42,7 +42,10 @@ fn write_refusal(string kind, string category, string issue, string shape, strin
     }
 }
 
+@ public
 fn json_escape(string s) → string {
-    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    # A JSON quote is exactly one backslash followed by a double quote.
+    let string quote ← «"»
+    let string escaped ← s.replace("\\", "\\\\").replace(quote, "\\" + quote).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     return «"§"»(escaped)
 }
