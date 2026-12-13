@@ -211,6 +211,14 @@ main {
 }
 """), b"false true true false\n")
 
+    check(build(root, "aggregate_display", r"""
+main {
+    let tuple<i16, u8> pair ← tuple<i16, u8> [19, 2]
+    let _ entry ← { title ← "snow", depth ← 2.5, flags ← [true, false] }
+    console.out ⇇ "§\n§\n"(pair, entry)
+}
+"""), b'tuple [19, 2]\n{ title = "snow", depth = 2.5, flags = [true, false] }\n')
+
     check(build(root, "indexed_pairs", r"""
 main {
     let list<int> left ← [5, 7]

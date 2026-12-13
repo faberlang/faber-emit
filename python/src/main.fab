@@ -301,7 +301,7 @@ class Emitter {
             let _ base ← self.type_node(ks[1])
             if self.tag(base) ≡ "enum" then return "enum"
         }
-        if ["array", "struct", "record", "enum", "union", "param", "func", "tensor"].contains(self.tag(ty)) then return self.tag(ty)
+        if ["array", "tuple", "struct", "record", "enum", "union", "param", "func", "tensor"].contains(self.tag(ty)) then return self.tag(ty)
         if ["saturating-word", "modular-word"].contains(self.tag(ty)) and ks.length() ≡ 2 then return "int"
         if self.tag(ty) ≡ "sized-numeric" and ks.length() ≡ 3 {
             let _ width ← self.atom(ks[2])
@@ -690,6 +690,16 @@ class Emitter {
         }
         if tag ≡ "empty" and ["array", "bounded-array"].contains(self.expr_type(node)) then return "[]"
         if tag ≡ "unary" and parts.length() ≡ 3 and self.atom(parts[1]) ≡ "not" and self.expr_type(parts[2]) ≡ "bool" then return "(not §)"(self.expr(parts[2]))
+        if tag ≡ "tuple" and parts.length() ≡ 3 {
+            let _ items ← self.kids(parts[1])
+            let _ types ← self.kids(parts[2])
+            if self.tag(parts[1]) ≢ "elements" or self.tag(parts[2]) ≢ "types" or items.length() ≢ types.length() then throw "unsupported tuple"
+            mut list<string> fields ← []
+            for range 1 ‥ items.length() let i {
+                fields.append(self.expr(items[i]))
+            }
+            return "tuple([§])"(fields.join(", "))
+        }
         if tag ≡ "array" then return self.list_value(parts)
         if tag ≡ "sort" then return self.sorted_values(parts)
         if tag ≡ "unary" and parts.length() ≡ 3 and self.atom(parts[1]) ≡ "bit-not" {
@@ -717,7 +727,7 @@ class Emitter {
                 let _ width ← self.expr_type(node)
                 if width ≡ "d64" then return "Decimal(§)"(number)
                 if width ≡ "f32" then return "_f32(float(§))"(number)
-                if width ≡ "f64" then return "float(§)"(number)
+                if width ≡ "f64" or width ≡ "float" then return "float(§)"(number)
                 throw "unsupported float width"
             }
             if ty ≡ "int" {
@@ -765,7 +775,7 @@ class Emitter {
             for range 1 ‥ args.length() let i {
                 let _ ty ← self.operand_type(args[i])
                 let _ rendered ← self.expr(args[i])
-                if ¬ ["int", "char", "string", "bool", "array", "f32", "f64", "float", "struct", "enum"].contains(ty) then throw "unsupported formatted value"
+                if ¬ ["int", "char", "string", "bool", "array", "bounded-array", "tuple", "record", "f32", "f64", "float", "struct", "enum"].contains(ty) then throw "unsupported formatted value"
                 if ty ≡ "f32" then terms.append("_float_text(§, True)"(rendered))
                 elif ty ≡ "float" or ty ≡ "f64" then terms.append("_float_text(§, False)"(rendered))
                 else {
@@ -1114,7 +1124,7 @@ class Emitter {
             self.entry_plan ← ""
             return [line]
         }
-        if ¬ ["int", "bool", "string", "optional-string", "optional-int", "optional-char", "char", "array", "bounded-array", "f32", "f64", "d64", "func", "param", "record", "struct", "enum", "union", "tensor"].contains(self.type_name(hir.parse_int_atom(self.tree, local[3]))) then throw "unsupported local type"
+        if ¬ ["int", "bool", "string", "optional-string", "optional-int", "optional-char", "char", "array", "bounded-array", "tuple", "f32", "f64", "d64", "func", "param", "record", "struct", "enum", "union", "tensor"].contains(self.type_name(hir.parse_int_atom(self.tree, local[3]))) then throw "unsupported local type"
         let _ expr ← self.kids(local[4])
         if expr.length() ≢ 5 then throw "unsupported uninitialized local"
         if self.tag(expr[4]) ≡ "closure" {

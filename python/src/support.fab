@@ -262,10 +262,14 @@ fn prelude() → string {
             if isinstance(value, float):
                 return _float_text(value, isinstance(value, _F32))
             if isinstance(value, _Object):
-                if not value:
-                    return value.name if value.variant else value.name + ' {}'
                 fields = ', '.join(key + ' = ' + _show(item, True) for key, item in value.items())
+                if value.kind == 'record':
+                    return '{ ' + fields + ' }' if fields else '{}'
+                if not fields:
+                    return value.name if value.variant else value.name + ' {}'
                 return value.name + ' { ' + fields + ' }'
+            if isinstance(value, tuple):
+                return 'tuple ' + _show(list(value))
             if isinstance(value, list):
                 return '[' + ', '.join(_show(v, True) for v in value) + ']'
             if isinstance(value, str) and nested:
