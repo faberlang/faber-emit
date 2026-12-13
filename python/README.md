@@ -14,6 +14,9 @@ is insufficient. The reader verifies a SHA-256 annotation when present.
 An incompatible header, malformed package graph or unsupported operation
 causes a structured `python_unsupported` refusal on stderr with exit 2.
 The emitter assembles the script in memory before writing stdout.
+The `not_yet` category identifies known backend limitations such as an
+unimplemented provider or power operation. Incompatible wire documents
+remain separate refusals.
 
 ## Tested surface
 
@@ -26,7 +29,7 @@ The emitter assembles the script in memory before writing stdout.
 | Tensors | Fixed-shape f32 construction, indexed access, elementwise operations, sum, mean and two-dimensional matrix multiplication |
 
 The plugin reads version 1 package graphs, including transitive dependencies,
-selective imports and namespace-qualified function values. It links modules
+selective imports, renamed classes, integer literal constants and namespace-qualified function values. It links modules
 into a single executable script with separate definition namespaces. The
 package filesystem adapter requires a supported Unix host.
 

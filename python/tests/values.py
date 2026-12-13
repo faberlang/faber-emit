@@ -218,6 +218,28 @@ main {
 }
 """), b"[0x0b, 0xff] [0x07]\n")
 
+    check(build(root, "decimal_text", r"""
+fn decode(string raw) → int {
+    do { return raw ↦ int }
+    catch reason { console.err ⇇ "§\n"(reason) return 0 }
+}
+main {
+    for from ["+009", "-9223372036854775808", "9223372036854775808", "1_0", " 2"] let raw {
+        console.out ⇇ "§\n"(decode(raw))
+    }
+}
+"""), b"9\n-9223372036854775808\n0\n0\n0\n",
+          stderr=b"text to integer conversion out of range\n" +
+                 b"text to integer conversion failed\n" * 2)
+
+    check(build(root, "invalid_decimal", r"""
+main {
+    let string raw ← "-"
+    let int result ↤ raw
+    console.out ⇇ "§\n"(result)
+}
+"""), b"", stderr=b"error: text to integer conversion failed\n", status=70)
+
     check(build(root, "text_index", r'''
 main {
     let string word ← "naïve"

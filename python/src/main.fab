@@ -19,6 +19,12 @@ import from "./command"
 import from "./protocol"
 import from "./layout"
 
+# Keep known backend limitations separate from invalid documents and bad bindings.
+fn unsupported_feature(string message) → void {
+    protocol.write_refusal("refusal", "not_yet", "python_unsupported", "hir", message)
+    process.exit_process(2)
+}
+
 fn read_file(string path) → string ⇥ string {
     do {
         return fs.read_file<string>(path)
@@ -199,6 +205,82 @@ class Emitter {
         return self.names[key]
     }
 
+    # A selective binding and its nominal type have separate compiler IDs.
+    # Resolve the type through the declaring file interface, even for aliases.
+    fn imported_class(int resolver, string source, string symbol, string owner) → void ⇥ string {
+        let _ rows ← self.kids(hir.find_child_by_tag(self.tree, resolver, "file-interfaces"))
+        for range 1 ‥ rows.length() let i {
+            let _ row ← self.kids(rows[i])
+            if row.length() ≢ 3 or self.atom(row[1]) ≢ source then continue
+            let _ entries ← self.kids(hir.find_child_by_tag(self.tree, row[2], "exports"))
+            for range 1 ‥ entries.length() let j {
+                let _ field ← self.kids(entries[j])
+                if field.length() ≢ 3 or self.atom(field[1]) ≢ symbol then continue
+                let _ decl ← self.kids(field[2])
+                if self.tag(field[2]) ≢ "struct" or decl.length() ≺ 3 then throw "invalid class interface"
+                let _ id ← hir.decode_def_id(self.tree, decl[1])
+                let _ key ← "§"(id)
+                if id ≺ 0 or (self.names.has(key) and self.names[key] ≢ owner) then throw "invalid class identity"
+                self.names[key] ← owner
+                self.classes[owner] ← symbol
+                return
+            }
+        }
+        throw "missing class interface"
+    }
+
+    fn bind_import(int node, int resolver, map<string, string> imports, map<string, string> exports) → void ⇥ string {
+        let _ imp ← self.kids(node)
+        if imp.length() ≺ 5 then throw "invalid import"
+        let _ bindings ← self.kids(imp[3])
+        if self.atom(imp[4]) ≡ "#true" and imports.has(self.atom(imp[1])) {
+            let _ owner ← imports[self.atom(imp[1])]
+            for range 1 ‥ bindings.length() let j {
+                let _ selected ← self.kids(bindings[j])
+                if selected.length() ≢ 4 or (¬ hir.is_nil(self.tree, selected[3]) and ¬ sexp.is_string(self.tree, selected[3])) then throw "unsupported selective import"
+                let _ key ← owner + self.atom(selected[2])
+                let _ id ← hir.decode_def_id(self.tree, selected[1])
+                let _ local ← "§"(id)
+                if id ≺ 0 or self.names.has(local) then throw "invalid selective binding"
+                if exports.has("class:" + key) {
+                    self.imported_class(resolver, self.atom(imp[1]), self.atom(selected[2]), exports["class:" + key])
+                    continue
+                }
+                if ¬ exports.has(key) then throw "missing selective export"
+                self.names[local] ← exports[key]
+            }
+            return
+        }
+        if bindings.length() ≢ 2 then throw "unsupported import"
+        let _ binding ← self.kids(bindings[1])
+        if binding.length() ≢ 4 or (¬ hir.is_nil(self.tree, binding[3]) and ¬ sexp.is_string(self.tree, binding[3])) then throw "unsupported import binding"
+        let _ id ← hir.decode_def_id(self.tree, binding[1])
+        if id ≺ 0 then throw "invalid import definition"
+        let _ name ← when hir.is_nil(self.tree, binding[3]) then self.atom(binding[2]) else self.atom(binding[3])
+        if self.atom(imp[1]) ≡ "norma:console" and name ≡ "console" {
+            self.console_def ← id
+        }
+        elif imports.has(name) {
+            self.namespaces["§"(id)] ← imports[name]
+        }
+        elif self.atom(imp[1]).starts_with("norma:") {
+            unsupported_feature("unsupported provider " + self.atom(imp[1]))
+        }
+        else {
+            throw "unsupported import"
+        }
+    }
+
+    fn publish_item(list<int> item, string key, mut map<string, string> exports) → void ⇥ string {
+        let _ marks ← self.kids(item[3])
+        if marks.length() ≡ 1 then return
+        if marks.length() ≢ 2 then throw "unsupported annotations"
+        let _ mark ← self.kids(marks[1])
+        if mark.length() ≺ 2 or self.atom(mark[1]) ≢ "publica" then throw "unsupported export"
+        if exports.has(key) then throw "duplicate export"
+        exports[key] ← self.name(item[2])
+    }
+
     fn bind(int id) → string ⇥ string {
         let int def ← hir.decode_def_id(self.tree, id)
         if def ≺ 0 then throw "invalid definition"
@@ -272,6 +354,13 @@ class Emitter {
         return "_store(§, §, §, §)"(expression, literal(width), literal(tag), literal(context))
     }
 
+    fn parse_text(int source, int target) → string ⇥ string {
+        let _ destination ← self.type_node(target)
+        let _ fields ← self.kids(destination)
+        if self.operand_type(source) ≢ "string" or self.tag(destination) ≢ "primitive" or fields.length() ≢ 2 or self.atom(fields[1]) ≢ "int" then throw "unsupported text conversion"
+        return "_parse_decimal_int(§)"(self.expr(source))
+    }
+
     fn integer_store(list<int> parts) → string ⇥ string {
         let _ site ← self.kids(parts[6])
         mut string context ← ""
@@ -282,6 +371,7 @@ class Emitter {
             elif kind ≡ "assignment" then context ← " (assignment to `§`)"(name)
             elif kind ≡ "return" then context ← " (return)"
         }
+        if self.operand_type(parts[1]) ≡ "string" then return self.parse_text(parts[1], parts[2])
         if self.operand_type(parts[1]) ≢ "int" then throw "unsupported integer source"
         return self.word(parts[2], self.expr(parts[1]), context)
     }
@@ -636,11 +726,12 @@ class Emitter {
             mut list<string> terms ← [literal(chunks[0])]
             for range 1 ‥ args.length() let i {
                 let _ ty ← self.operand_type(args[i])
+                let _ rendered ← self.expr(args[i])
                 if ¬ ["int", "char", "string", "bool", "array", "f32", "f64", "float", "struct", "enum"].contains(ty) then throw "unsupported formatted value"
-                if ty ≡ "f32" then terms.append("_float_text(§, True)"(self.expr(args[i])))
-                elif ty ≡ "float" or ty ≡ "f64" then terms.append("_float_text(§, False)"(self.expr(args[i])))
+                if ty ≡ "f32" then terms.append("_float_text(§, True)"(rendered))
+                elif ty ≡ "float" or ty ≡ "f64" then terms.append("_float_text(§, False)"(rendered))
                 else {
-                    terms.append("_show(§)"(self.expr(args[i])))
+                    terms.append("_show(§)"(rendered))
                 }
                 terms.append(literal(chunks[i]))
             }
@@ -911,6 +1002,7 @@ class Emitter {
             }
             return "§(§)"(self.methods[key], args.join(", "))
         }
+        if ["int", "float", "f32", "f64"].contains(kind) and operation ≡ "power" then unsupported_feature("unsupported power operation")
         if kind ≡ "tensor" then return self.tensor_call(underlying, parts)
         if kind ≡ "string" {
             let _ args ← self.arguments(parts[4])
@@ -995,7 +1087,19 @@ class Emitter {
             }
             return lines
         }
-        mut string val ← self.expr(local[4])
+        mut string val ← ""
+        if self.tag(expr[4]) ≡ "conversion-assign" {
+            let _ parts ← self.kids(expr[4])
+            if parts.length() ≢ 5 or ¬ hir.is_nil(self.tree, parts[3]) or self.kids(parts[4]).length() ≢ 1 then throw "unsupported conversion assignment"
+            let _ lhs ← self.kids(parts[1])
+            if lhs.length() ≢ 5 or self.tag(lhs[4]) ≢ "path" or self.atom(lhs[3]) ≢ self.atom(local[3]) then throw "invalid conversion place"
+            let _ path ← self.kids(lhs[4])
+            if path.length() ≢ 2 or hir.decode_def_id(self.tree, path[1]) ≢ hir.decode_def_id(self.tree, local[1]) then throw "invalid conversion binding"
+            val ← self.parse_text(parts[2], local[3])
+        }
+        else {
+            val ← self.expr(local[4])
+        }
         if self.atom(local[6]) ≡ "#true" {
             if ¬ self.async_context then throw "await outside async body"
             val ← "(await §)"(val)
@@ -1054,7 +1158,7 @@ class Emitter {
         if self.tag(node) ≡ "for" {
             if parts.length() ≢ 13 or ¬ hir.is_nil(self.tree, parts[3]) or self.atom(parts[8]) ≢ "0" or self.atom(parts[12]) ≢ "#false" then throw "unsupported iteration policy"
             if self.atom(parts[1]) ≡ "range" then source ← self.range_source(parts[7], false)
-            elif self.atom(parts[1]) ≡ "from" and ["string", "array"].contains(self.operand_type(parts[7])) then source ← self.expr(parts[7])
+            elif self.atom(parts[1]) ≡ "from" and ["string", "array", "bounded-array"].contains(self.operand_type(parts[7])) then source ← self.expr(parts[7])
             else {
                 throw "unsupported loop source"
             }
@@ -1162,6 +1266,12 @@ class Emitter {
                     let _ assertion ← self.kids(expr[4])
                     if assertion.length() ≢ 3 or ¬ hir.is_nil(self.tree, assertion[2]) then throw "unsupported assertion message"
                     out.append("§if not (§): _abort()"(indent, self.expr(assertion[1])))
+                    continue
+                }
+                if self.tag(expr[4]) ≡ "panic" {
+                    let _ failure ← self.kids(expr[4])
+                    if failure.length() ≢ 2 or self.operand_type(failure[1]) ≢ "string" then throw "unsupported panic"
+                    out.append("§_abort(§)"(indent, self.expr(failure[1])))
                     continue
                 }
                 if self.tag(expr[4]) ≡ "throw" {
@@ -1292,45 +1402,24 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         if em.tag(item[4]) ≡ "function" {
             let _ ? ← em.bind(item[2])
         }
+        elif em.tag(item[4]) ≡ "constant" {
+            let _ decl ← em.kids(item[4])
+            if decl.length() ≢ 7 or em.atom(decl[4]) ≢ "#false" or em.atom(decl[5]) ≢ "#false" then throw "unsupported constant"
+            let _ initializer ← em.kids(decl[3])
+            if initializer.length() ≢ 5 or em.tag(initializer[4]) ≢ "literal" or em.expr_type(decl[3]) ≢ "int" then throw "unsupported constant initializer"
+            let _ ? ← em.bind(item[2])
+            em.publish_item(item, prefix + em.atom(decl[1]), mut exports)
+        }
         elif em.tag(item[4]) ≡ "enum" {
             em.enum_items(item[4])
         }
         elif em.tag(item[4]) ≡ "struct" {
             let _ owner ← em.bind(item[2])
             em.register_class(owner, item[4])
+            em.publish_item(item, "class:" + prefix + em.classes[owner], mut exports)
         }
         elif em.tag(item[4]) ≡ "import" {
-            let _ imp ← em.kids(item[4])
-            if imp.length() ≺ 5 then throw "invalid import"
-            let _ bindings ← em.kids(imp[3])
-            if em.atom(imp[4]) ≡ "#true" and imports.has(em.atom(imp[1])) {
-                let _ owner ← imports[em.atom(imp[1])]
-                for range 1 ‥ bindings.length() let j {
-                    let _ selected ← em.kids(bindings[j])
-                    if selected.length() ≢ 4 or ¬ hir.is_nil(tree, selected[3]) then throw "unsupported selective import"
-                    let _ key ← owner + em.atom(selected[2])
-                    let _ id ← hir.decode_def_id(tree, selected[1])
-                    let _ local ← "§"(id)
-                    if id ≺ 0 or em.names.has(local) or ¬ exports.has(key) then throw "invalid selective binding"
-                    em.names[local] ← exports[key]
-                }
-                continue
-            }
-            if bindings.length() ≢ 2 then throw "unsupported import"
-            let _ binding ← em.kids(bindings[1])
-            if binding.length() ≢ 4 or ¬ hir.is_nil(tree, binding[3]) then throw "unsupported import binding"
-            let _ id ← hir.decode_def_id(tree, binding[1])
-            if id ≺ 0 then throw "invalid import definition"
-            let _ name ← em.atom(binding[2])
-            if em.atom(imp[1]) ≡ "norma:console" and name ≡ "console" {
-                em.console_def ← id
-            }
-            elif imports.has(name) {
-                em.namespaces["§"(id)] ← imports[name]
-            }
-            else {
-                throw "unsupported import"
-            }
+            em.bind_import(item[4], resolver, imports, exports)
         }
         else {
             throw "unsupported module item"
@@ -1344,6 +1433,10 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
     }
     for range 1 ‥ items.length() let i {
         let _ item ← em.kids(items[i])
+        if em.tag(item[4]) ≡ "constant" {
+            let _ constant ← em.kids(item[4])
+            out.append("§ = §"(em.name(item[2]), em.expr(constant[3])))
+        }
         if em.tag(item[4]) ≡ "struct" {
             let _ decl ← em.kids(item[4])
             let _ methods ← em.kids(decl[4])
@@ -1391,7 +1484,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
     }
     if em.entry_plan ≢ "" then throw "missing CLI entry binding"
     let _ launch ← when asynchronous then "asyncio.run(main())" else "main()"
-    out.append("\nif __name__ == '__main__':\n    §\n"(launch))
+    out.append("\nif __name__ == '__main__':\n    try:\n        §\n    except _Failure as failure:\n        _trap(str(failure))\n"(launch))
     return out.join("\n")
 }
 

@@ -59,6 +59,12 @@ main { console.out ⇇ "§\\n"(greeting()) }
     unsupported.write_text('main { let float x ← 1.5 }\n')
     refuse(run(FABER, "emit", "--target", "hir", unsupported).stdout)
 
+    power = root / "power.fab"
+    power.write_text('import from "norma:console"\nmain { console.out ⇇ "§"(3.power(4)) }\n')
+    request = run(FABER, "emit", "--target", "hir", power).stdout
+    gap = run(PLUGIN, "emit", data=request, status=2)
+    assert not gap.stdout and json.loads(gap.stderr)["category"] == "not_yet"
+
     # Use real producer output for both executable and malformed-wire checks.
     def mutate(doc, old, new):
         assert old in doc
@@ -184,7 +190,7 @@ main {
     metadata = bundle / "package.json"
     manifest = json.loads(metadata.read_text())
     assert len(manifest["modules"]) == 3
-    def package_files(directory, expected, stdout):
+    def package_files(directory, expected, stdout, status=0, stderr=""):
         result = json.loads(run(PLUGIN, "build-files", directory).stdout)
         assert result["entry"] == "main.py"
         assert sorted(f["path"] for f in result["files"]) == sorted(expected)
@@ -193,7 +199,8 @@ main {
                 file = Path(temp) / item["path"]
                 file.parent.mkdir(exist_ok=True, parents=True)
                 file.write_text(item["text"])
-            assert run("python3", Path(temp) / "main.py").stdout == stdout
+            actual = run("python3", Path(temp) / "main.py", status=status)
+            assert (actual.stdout, actual.stderr) == (stdout, stderr)
 
     package_files(bundle, ["main.py", "_faber_error.py", "first.py", "second.py"], "11/12\n")
     siblings = [row for row in manifest["modules"] if row["source"] != manifest["entry"]]
@@ -283,6 +290,48 @@ main {
     files = {item["path"]: item["text"] for item in decoded["files"]}
     assert r'"size \"small\""' in files["first.py"]
     assert r'"\n"' in files["main.py"]
+
+    # The exported class ID in the interface differs from the import binding.
+    (package / "src/first.fab").write_text("""module first
+@ public
+class Ticket { let int number }
+@ public
+const int OFFSET = 8
+@ public
+fn adjust(int amount) → int { return amount + OFFSET }
+""")
+    (package / "src/main.fab").write_text(r"""import from "norma:console"
+import from "./first" first as source
+import from "./first" const Ticket as Pass, adjust as apply
+main {
+    let Pass issued ← _ { number ← 6 }
+    console.out ⇇ "§ §\n"(source.OFFSET, apply(issued.number))
+}
+""")
+    aliases = root / "aliases"
+    env["CAPTURE"] = str(aliases)
+    linked = run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    script.write_text(linked.stdout)
+    assert run("python3", script).stdout == "8 14\n"
+    package_files(aliases, ["main.py", "_faber_error.py", "first.py"], "8 14\n")
+
+    # A panic must escape even when the caller handles ordinary failures.
+    (package / "src/first.fab").write_text("""module first
+@ public
+fn halt() { panic "stop here" }
+""")
+    (package / "src/main.fab").write_text("""import from "norma:console"
+import from "./first"
+main {
+    do { first.halt() }
+    catch reason { console.out ⇇ "unexpected" }
+}
+""")
+    panic = root / "panic"
+    env["CAPTURE"] = str(panic)
+    run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    package_files(panic, ["main.py", "_faber_error.py", "first.py"], "",
+                  status=70, stderr="abort: stop here\n")
 
     corpus = os.environ.get("FABER_CORPUS")
     if corpus:
