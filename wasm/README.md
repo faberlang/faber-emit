@@ -95,6 +95,18 @@ const { exports } = instantiateFaber(wasmBytes, {
 
 Providers receive decoded host values (JS strings, seam objects, `Float64Array` views over exported `memory`, and callbacks via exported `faber_callables` when present).
 
+## Native encoding and crypto
+
+The emitter compiles the Faber implementations of hex, Base64, URL encoding,
+SHA-256/384/512, HMAC and Ed25519 verification. Each concrete digest policy
+selects its own function body during reachability analysis. The JavaScript
+runtime supplies generic UTF-8, list and integer operations, including BigInt
+for widened intermediates. No Web Crypto or Node crypto provider is required.
+
+Use the matching `runtime/core.mjs` with newly emitted modules. The parity
+fixtures cover UTF-8 and arbitrary bytes, RFC 4231 long-key HMAC, RFC 8032
+verification with altered input, and integer widths through 512 bits.
+
 ## Verification
 
 ```bash

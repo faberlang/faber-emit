@@ -151,6 +151,10 @@ const int OP_I64_XOR = 0x85
 const int OP_I64_SHL = 0x86
 @ public
 const int OP_I64_SHR_S = 0x87
+@ public
+const int OP_I64_SHR_U = 0x88
+@ public
+const int OP_I64_LT_U = 0x54
 
 @ public
 const int OP_F64_NEG = 0x9A

@@ -75,6 +75,17 @@ class WasmModule {
     mut int imp_text_concat
     mut int imp_text_eq
     mut int imp_text_cmp
+    mut int imp_text_bytes
+    mut int imp_bytes_text
+    mut int imp_array_lookup
+    mut int imp_array_extend
+    mut int imp_wide_parse
+    mut int imp_wide_int
+    mut int imp_wide_narrow
+    mut int imp_wide_op
+    mut int imp_wide_text
+    mut int imp_word_text
+    mut int imp_checked_unsigned
     mut int imp_text_length
     mut int imp_text_uppercase
     mut int imp_text_lowercase
@@ -283,6 +294,26 @@ class WasmModule {
         self.imp_map_keys ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_keys", [i32], [i32])
         self.imp_map_values ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_values", [i32], [i32])
         self.imp_aggregate_eq ← self.add_import("faber_rt_v1", "__faber_rt_v1_aggregate_eq", [i32, i32], [i32])
+    }
+
+    # Register before assigning function indices, only for programs that
+    # reach word, byte-list, wide integer or optional lookup operations.
+    fn register_word_imports() → void {
+        if self.imp_text_bytes ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        self.imp_text_bytes ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_bytes", [i32], [i32])
+        self.imp_bytes_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_bytes_text", [i32], [i32])
+        self.imp_array_lookup ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_lookup", [i32, i64], [i32])
+        self.imp_array_extend ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_extend", [i32, i32], [])
+        self.imp_wide_parse ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_parse", [i32, i32], [i64])
+        self.imp_wide_int ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_int", [i64], [i64])
+        self.imp_wide_narrow ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_narrow", [i64, i32], [i64])
+        self.imp_wide_op ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_op", [i64, i64, i32, i32], [i64])
+        self.imp_wide_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_text", [i64], [i32])
+        self.imp_word_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_word_text", [i64, i32], [i32])
+        self.imp_checked_unsigned ← self.add_import("faber_rt_v1", "__faber_rt_v1_checked_unsigned", [i64, i32], [i64])
     }
 
     fn register_aggregate_imports() → void {
@@ -503,6 +534,17 @@ fn new_module() → WasmModule {
         imp_text_concat ← -1,
         imp_text_eq ← -1,
         imp_text_cmp ← -1,
+        imp_text_bytes ← -1,
+        imp_bytes_text ← -1,
+        imp_array_lookup ← -1,
+        imp_array_extend ← -1,
+        imp_wide_parse ← -1,
+        imp_wide_int ← -1,
+        imp_wide_narrow ← -1,
+        imp_wide_op ← -1,
+        imp_wide_text ← -1,
+        imp_word_text ← -1,
+        imp_checked_unsigned ← -1,
         imp_text_length ← -1,
         imp_text_uppercase ← -1,
         imp_text_lowercase ← -1,
