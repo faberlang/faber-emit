@@ -26,10 +26,11 @@ fn prelude() → string {
                 sys.path.insert(0, _first)
 
         class _Object(dict):
-            def __init__(self, kind, fields, name=None):
+            def __init__(self, kind, fields, name, variant=False):
                 super().__init__(fields)
                 self.kind = kind
                 self.name = name
+                self.variant = variant
 
         def _is_kind(value, kind):
             return isinstance(value, _Object) and value.kind == kind
@@ -144,11 +145,17 @@ fn prelude() → string {
                 raise _Failure('text to integer conversion out of range')
             return value
 
+        # Keep the wire precision on stored values, including elements nested
+        # inside records, variants and flattened tensors.
+        class _F32(float):
+            def __neg__(self):
+                return _F32(-float(self))
+
         def _f32(value):
             try:
-                return struct.unpack('!f', struct.pack('!f', value))[0]
+                return _F32(struct.unpack('!f', struct.pack('!f', value))[0])
             except OverflowError:
-                return math.copysign(math.inf, value)
+                return _F32(math.copysign(math.inf, value))
 
         def _tensor(values, shape):
             count = math.prod(shape)
@@ -210,7 +217,13 @@ fn prelude() → string {
         def _show(value, nested=False):
             if isinstance(value, bool):
                 return 'true' if value else 'false'
+            if value is None:
+                return 'none'
+            if isinstance(value, float):
+                return _float_text(value, isinstance(value, _F32))
             if isinstance(value, _Object):
+                if not value:
+                    return value.name if value.variant else value.name + ' {}'
                 fields = ', '.join(key + ' = ' + _show(item, True) for key, item in value.items())
                 return value.name + ' { ' + fields + ' }'
             if isinstance(value, list):

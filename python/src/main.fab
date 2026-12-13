@@ -401,6 +401,7 @@ class Emitter {
                 keys.append(self.atom(field[1]))
             }
             self.variants[name] ← keys
+            self.classes[name] ← "§.§"(self.atom(parts[1]), self.atom(row[2]))
         }
     }
 
@@ -418,7 +419,7 @@ class Emitter {
             seen.append(key)
             entries.append("§: §"(literal(key), self.expr(arg[4])))
         }
-        return "_Object(§, {§})"(literal(name), entries.join(", "))
+        return "_Object(§, {§}, §, True)"(literal(name), entries.join(", "), literal(self.classes[name]))
     }
 
     fn match_lines(int node, string indent) → list<string> ⇥ string {
@@ -437,14 +438,14 @@ class Emitter {
             if patterns.length() ≢ 2 then throw "unsupported match patterns"
             let _ pattern ← self.kids(patterns[1])
             let _ tag ← self.tag(patterns[1])
-            mut string test ← ""
+            mut string condition ← ""
             mut list<string> assignments ← []
             if tag ≡ "variant" and pattern.length() ≽ 2 {
                 let _ name ← self.name(pattern[1])
                 if ¬ self.variants.has(name) then throw "unknown variant"
                 let _ fields ← self.variants[name]
                 if pattern.length() ≻ fields.length() + 2 then throw "invalid pattern arity"
-                test ← "_is_kind(§, §)"(subject, literal(name))
+                condition ← "_is_kind(§, §)"(subject, literal(name))
                 for range 2 ‥ pattern.length() let j {
                     let _ binding ← self.kids(pattern[j])
                     if binding.length() ≺ 2 or self.tag(pattern[j]) ≢ "binding" then throw "unsupported variant binding"
@@ -455,16 +456,16 @@ class Emitter {
                 let _ binding_id ← when tag ≡ "family" then pattern[2] else pattern[3]
                 if tag ≡ "family" {
                     if self.atom(pattern[1]) ≢ "record" then throw "unsupported type family"
-                    test ← "_is_kind(§, 'record')"(subject)
+                    condition ← "_is_kind(§, 'record')"(subject)
                 }
                 else {
                     if ¬ hir.is_nil(self.tree, pattern[2]) then throw "unsupported type pattern"
                     let _ ty ← self.type_name(hir.parse_int_atom(self.tree, pattern[1]))
-                    if ty ≡ "int" then test ← "type(§) is int"(subject)
-                    elif ty ≡ "bool" then test ← "type(§) is bool"(subject)
-                    elif ty ≡ "string" then test ← "type(§) is str"(subject)
+                    if ty ≡ "int" then condition ← "type(§) is int"(subject)
+                    elif ty ≡ "bool" then condition ← "type(§) is bool"(subject)
+                    elif ty ≡ "string" then condition ← "type(§) is str"(subject)
                     else {
-                        test ← "_is_kind(§, §)"(subject, literal(self.object_kind(pattern[1])))
+                        condition ← "_is_kind(§, §)"(subject, literal(self.object_kind(pattern[1])))
                     }
                 }
                 if ¬ hir.is_nil(self.tree, binding_id) {
@@ -477,7 +478,7 @@ class Emitter {
                 throw "unsupported match pattern"
             }
             let _ keyword ← when i ≡ 1 then "if" else "elif"
-            lines.append("§§ §:"(indent, keyword, test))
+            lines.append("§§ §:"(indent, keyword, condition))
             for from assignments let line {
                 lines.append(line)
             }
@@ -606,7 +607,7 @@ class Emitter {
             mut list<string> terms ← [literal(chunks[0])]
             for range 1 ‥ args.length() let i {
                 let _ ty ← self.operand_type(args[i])
-                if ¬ ["int", "char", "string", "bool", "array", "f32", "f64", "float", "struct"].contains(ty) then throw "unsupported formatted value"
+                if ¬ ["int", "char", "string", "bool", "array", "f32", "f64", "float", "struct", "enum"].contains(ty) then throw "unsupported formatted value"
                 if ty ≡ "f32" then terms.append("_float_text(§, True)"(self.expr(args[i])))
                 elif ty ≡ "float" or ty ≡ "f64" then terms.append("_float_text(§, False)"(self.expr(args[i])))
                 else {
@@ -1008,7 +1009,7 @@ class Emitter {
         mut string source ← ""
         mut string binding ← ""
         mut int body ← -1
-        mut int guard ← -1
+        mut int guard_node ← -1
         mut int filter ← -1
         if self.tag(node) ≡ "for" {
             if parts.length() ≢ 13 or ¬ hir.is_nil(self.tree, parts[3]) or self.atom(parts[8]) ≢ "0" or self.atom(parts[12]) ≢ "#false" then throw "unsupported iteration policy"
@@ -1026,7 +1027,7 @@ class Emitter {
                 source ← "enumerate(§)"(source)
             }
             elif coords.length() ≢ 1 then throw "unsupported loop coordinates"
-            guard ← parts[9]
+            guard_node ← parts[9]
             filter ← parts[10]
             body ← parts[11]
         }
@@ -1049,14 +1050,14 @@ class Emitter {
             }
             source ← "_lockstep(§)"(inputs.join(", "))
             binding ← names.join(", ")
-            guard ← parts[5]
+            guard_node ← parts[5]
             filter ← parts[6]
             body ← parts[7]
         }
         mut list<string> lines ← ["§for § in §:"(indent, binding, source)]
         let _ nested ← indent + "    "
-        if ¬ hir.is_nil(self.tree, guard) {
-            let _ rule ← self.kids(guard)
+        if ¬ hir.is_nil(self.tree, guard_node) {
+            let _ rule ← self.kids(guard_node)
             if rule.length() ≢ 3 or ¬ ["while", "until"].contains(self.atom(rule[1])) then throw "invalid iteration guard"
             let _ polarity ← when self.atom(rule[1]) ≡ "while" then "not " else ""
             lines.append("§if §(§): break"(nested, polarity, self.expr(rule[2])))

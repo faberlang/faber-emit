@@ -201,6 +201,34 @@ main {
 }
 '''), b"15.0\n")
 
+    check(build(root, "nested", r'''
+union Shade {
+    Tint { int level },
+    Clear
+}
+class Sample {
+    let Shade paint
+    let f32 factor
+}
+main {
+    let Shade tone ← variant Tint { level = 5 } ∷ Shade
+    let Shade blank ← variant Clear ∷ Shade
+    let list<Shade> shades ← [tone, blank]
+    let Sample sample ← Sample { paint = tone, factor = 0.1 }
+    let list<f32> narrow ← [0.1, -0.1, 1.0]
+    let list<f64> wide ← [0.1, 100000000000000000000.0]
+    console.out ⇇ "§\n"(narrow)
+    console.out ⇇ "§\n"(wide)
+    console.out ⇇ "§\n"(shades)
+    console.out ⇇ "§\n"(sample)
+}
+'''), (
+        b"[0.1, -0.1, 1.0]\n"
+        b"[0.1, 100000000000000000000.0]\n"
+        b"[Shade.Tint { level = 5 }, Shade.Clear]\n"
+        b"Sample { paint = Shade.Tint { level = 5 }, factor = 0.1 }\n"
+    ))
+
     cli = build(root, "commands", r'''
 @ command { name = "show" }
 @ alias "s"
