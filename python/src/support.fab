@@ -186,6 +186,22 @@ fn prelude() → string {
             except OverflowError:
                 return _F32(math.copysign(math.inf, value))
 
+        def _rank(values, shape):
+            return len(shape)
+
+        def _matrix(rows, shape):
+            if len(rows) != shape[0] or any(len(row) != shape[1] for row in rows):
+                _trap('tensor conversion shape mismatch')
+            return [item for row in rows for item in row]
+
+        # The emitter checks identical static shapes before using flat offsets.
+        def _compress(values):
+            return {i: x for i, x in enumerate(values) if x != 0}
+
+        def _expand(cells, shape, element):
+            zero = {'bool': False, 'f32': _f32(0), 'f64': 0.0}.get(element, 0)
+            return [cells.get(i, zero) for i in range(math.prod(shape))]
+
         def _tensor(values, shape):
             count = math.prod(shape)
             if len(values) != count:
@@ -254,24 +270,45 @@ fn prelude() → string {
             def __str__(self):
                 return f'0x{self:02x}'
 
-        def _show(value, nested=False):
+        def _between(text, lower, upper, keep):
+            def inside(ch):
+                return (lower is None or lower <= ch) and (upper is None or ch <= upper)
+            return ''.join(ch for ch in text if inside(ch) == keep)
+
+        def _float_power(base, exponent):
+            try:
+                return math.pow(base, exponent)
+            except OverflowError:
+                return -math.inf if base < 0 and exponent % 2 == 1 else math.inf
+            except ValueError:
+                if base != 0:
+                    return math.nan
+                return math.copysign(math.inf, base) if exponent % 2 == 1 else math.inf
+
+        def _fuzzy(a, b, narrow):
+            epsilon = 1e-9
+            if narrow:
+                a, b, epsilon = _f32(a), _f32(b), _f32(epsilon)
+            return abs(a - b) <= epsilon * max(abs(a), abs(b))
+
+        def _show(value, words, nested=False):
             if isinstance(value, bool):
-                return 'true' if value else 'false'
+                return words[0] if value else words[1]
             if value is None:
-                return 'none'
+                return words[2]
             if isinstance(value, float):
                 return _float_text(value, isinstance(value, _F32))
             if isinstance(value, _Object):
-                fields = ', '.join(key + ' = ' + _show(item, True) for key, item in value.items())
+                fields = ', '.join(key + ' = ' + _show(item, words, True) for key, item in value.items())
                 if value.kind == 'record':
                     return '{ ' + fields + ' }' if fields else '{}'
                 if not fields:
                     return value.name if value.variant else value.name + ' {}'
                 return value.name + ' { ' + fields + ' }'
             if isinstance(value, tuple):
-                return 'tuple ' + _show(list(value))
+                return words[3] + ' ' + _show(list(value), words)
             if isinstance(value, list):
-                return '[' + ', '.join(_show(v, True) for v in value) + ']'
+                return '[' + ', '.join(_show(v, words, True) for v in value) + ']'
             if isinstance(value, str) and nested:
                 return '"' + value + '"'
             return str(value)

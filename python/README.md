@@ -25,8 +25,14 @@ remain separate refusals.
 | Values | Integer widening, checked and wrapping stores, saturation, decimal addition and conversion, float-list sorting with signed zero |
 | Control flow | Branches, ranges, filtered and guarded loops, lockstep iteration, async functions and awaited bindings |
 | Data and calls | Generic functions, closures, mutable arguments, records, classes, tagged unions, pattern matching, error handlers and lazy defaults |
-| Input and output | Console sinks, line input, Unicode indexing and slices, boolean flags, text operands, aliases and subcommands |
-| Tensors | Fixed-shape scalar iteration and indexed stores, f32 elementwise operations, sum, mean and two-dimensional matrix multiplication |
+| Input and output | Console sinks, line input, Unicode indexing and slices, text reversal and inclusive scalar filters, boolean flags, text operands, aliases and subcommands |
+| Tensors | Static dense/sparse round trips, fixed-shape scalar iteration and indexed stores, f32 elementwise operations, sum, mean and two-dimensional matrix multiplication |
+
+The emitter uses each HIR module's display tokens for formatted values, including
+nested values. Stored asynchronous results are scheduled once. Floating-point
+power and numeric comparisons use the operand widths from the document.
+Integer power, byte-valued CLI arguments, integer CLI operands, size parameters
+and tensor conversion assignments remain explicit limitations.
 
 The plugin reads version 1 package graphs, including transitive dependencies,
 selective imports, renamed classes, integer literal constants and namespace-qualified function values. It links modules
@@ -66,7 +72,7 @@ It uses a temporary `pyprobe` target to exercise compiler package transport.
 ## Install from the workspace
 
 ```sh
-faber library install "$PWD" --member python --allow-leaves console,crypto,encoding,ir,process,sexp,value
+faber library install "$PWD" --member python --allow-leaves console,crypto,encoding,ir,process,sexp,text,value
 faber library list
 plugin="$HOME/.faber/emitters/faber-emit-python"
 "$plugin" capabilities

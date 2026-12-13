@@ -55,8 +55,15 @@ main { console.out ⇇ "§\\n"(greeting()) }
     refuse(hir + hir)
     refuse(hir.replace("+++ sexp hir sha256:", "+++ sexp hir sha256:bad", 1))
     refuse("+++ sexp hir\n(artifact)")
+    # Primitive float locals now execute. Keep the negative check on a valid
+    # program using a provider outside the supported surface.
+    floating = root / "floating.fab"
+    floating.write_text('main { let float x ← 1.5 }\n')
+    floating_doc = run(FABER, "emit", "--target", "hir", floating).stdout
+    script.write_text(run(PLUGIN, "emit", data=floating_doc).stdout)
+    assert not run("python3", script).stdout
     unsupported = root / "unsupported.fab"
-    unsupported.write_text('main { let float x ← 1.5 }\n')
+    unsupported.write_text('import from "norma:fs"\nmain { let string here ← fs.temp_dir() }\n')
     refuse(run(FABER, "emit", "--target", "hir", unsupported).stdout)
 
     power = root / "power.fab"
