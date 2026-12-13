@@ -45,7 +45,11 @@ function createHandleTable() {
     }
     return items[id];
   }
-  return { alloc, get };
+  function tryGet(id) {
+    if (id <= 0 || id >= items.length) return null;
+    return items[id];
+  }
+  return { alloc, get, tryGet };
 }
 
 function formatFloat(v) {
@@ -88,12 +92,30 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
 
   function aggregateEq(aH, bH) {
     if (aH === bH) return 1;
-    const a = handles.get(aH);
-    const b = handles.get(bH);
+    const a = handles.tryGet(aH);
+    const b = handles.tryGet(bH);
+    if (!a && b?.kind === "option") return b.present ? 0 : 1;
+    if (!b && a?.kind === "option") return a.present ? 0 : 1;
+    if (a?.kind === "option" && b?.kind === "option") {
+      if (!a.present && !b.present) return 1;
+      if (a.present !== b.present) return 0;
+      if (a.value === b.value) return 1;
+      if (a.elemKind === 3 && b.elemKind === 3) {
+        const av = handles.tryGet(Number(a.value));
+        const bv = handles.tryGet(Number(b.value));
+        if (av && bv) return aggregateEq(Number(a.value), Number(b.value));
+      }
+      return 0;
+    }
     if (!a || !b || a.kind !== "struct" || b.kind !== "struct") return 0;
     if (a.genusId !== b.genusId || a.fields.length !== b.fields.length) return 0;
     for (let i = 0; i < a.fields.length; i += 1) {
-      if (a.fields[i] !== b.fields[i]) return 0;
+      if (a.fields[i] !== b.fields[i]) {
+        const af = handles.tryGet(Number(a.fields[i]));
+        const bf = handles.tryGet(Number(b.fields[i]));
+        if (af && bf && aggregateEq(Number(a.fields[i]), Number(b.fields[i])) === 1) continue;
+        return 0;
+      }
     }
     return 1;
   }
@@ -330,7 +352,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       return handles.alloc({ kind: "option", elemKind, present: true, value: val });
     },
     __faber_rt_v1_option_is_present(h) {
-      return handles.get(h).present ? 1 : 0;
+      return h !== 0 && handles.get(h).present ? 1 : 0;
     },
     __faber_rt_v1_option_get(h) {
       const opt = handles.get(h);

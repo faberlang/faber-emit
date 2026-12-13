@@ -42,6 +42,7 @@ class StructMeta {
     let string name
     let list<string> field_names
     let list<int> field_types
+    let list<int> field_opt_codes
     let int ctor_import_idx
 }
 
@@ -300,7 +301,7 @@ class WasmModule {
         self.imp_field_set_i32 ← self.add_import("faber_aggregate", "set_field_i32_i32", [i32, i32, i32], [])
     }
 
-    fn register_struct(int unit_id, int def_id, string name, list<string> field_names, list<int> field_types) → int {
+    fn register_struct(int unit_id, int def_id, string name, list<string> field_names, list<int> field_types, list<int> field_opt_codes) → int {
         let int sidx ← self.structs.length()
         let int genus_id ← sidx + 1
         mut list<int> params ← [binary.VAL_I32]
@@ -318,6 +319,7 @@ class WasmModule {
             name ← name,
             field_names ← field_names,
             field_types ← field_types,
+            field_opt_codes ← field_opt_codes,
             ctor_import_idx ← ctor_idx
         })
         return sidx
