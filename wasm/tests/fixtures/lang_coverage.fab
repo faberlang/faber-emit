@@ -82,6 +82,35 @@ fn chain_divide(int a, int b, int c) → int ⇥ string {
     return second + 1
 }
 
+class Tag {
+    let string label
+}
+
+union Tagged {
+    Holder { Tag ∪ none tag }
+}
+
+fn maybe_label(bool ok, string prefix) → string ∪ none {
+    if ¬ok then return null
+
+    return prefix + ":ok"
+}
+
+fn describe_opt_tag(Tag ∪ none t) → string {
+    match t {
+        case none {
+            return "none"
+        }
+        case _ {
+            return "tag:" + (t?label coalesce "missing")
+        }
+    }
+}
+
+fn ascribe_shape(string t, int n) → Shape {
+    return variant Labeled { tag ← t, score ← n } ∷ Shape
+}
+
 fn early_return_in_do(bool stop) → int {
     do {
         if stop {
@@ -192,4 +221,35 @@ main {
 
     # 7. multi-arg format-call (>3 args, mixed types)
     console.write_line(«fmt6:§|§|§|§|§|§»(1, "two", 3.5, true, 5, "six"))
+
+    # 8. non-struct ascribe, ascii literals, option equality/promotion, type-test match, optional-chain
+    let Shape ascr ← ascribe_shape("ascribed", 9)
+    let string q ← «§»('"')
+    let string ∪ none ml_some ← maybe_label(true, "pfx")
+    let string ∪ none ml_none ← maybe_label(false, "pfx")
+    let string ∪ none ml_same ← maybe_label(true, "pfx")
+    let string ∪ none ml_diff ← maybe_label(true, "other")
+    let Tag ∪ none t_some ← Tag { label ← "hero" }
+    let Tag ∪ none t_none ← null
+    let Tagged h_some ← variant Holder { tag ← Tag { label ← "nested" } }
+    let Tagged h_none ← variant Holder { tag ← null }
+    mut string h_out ← ""
+
+    match h_some {
+        case Holder let inner {
+            h_out ← describe_opt_tag(inner)
+        }
+    }
+
+    mut string h_empty ← ""
+
+    match h_none {
+        case Holder let inner {
+            h_empty ← describe_opt_tag(inner)
+        }
+    }
+
+    console.write_line(«ascr:§|q:§»(describe_shape(ascr), q))
+    console.write_line(«opteq:§,§,§,§,§»(ml_none ≡ null, ml_some ≢ null, ml_some ≡ ml_same, ml_some ≡ ml_diff, ml_some ≡ ml_none))
+    console.write_line(«optch:§|§|§|§»(describe_opt_tag(t_some), describe_opt_tag(t_none), h_out, h_empty))
 }
