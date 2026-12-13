@@ -33,6 +33,57 @@ def check(script, stdout, *args, stderr=b"", status=0):
 
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
+    check(build(root, "promise_local", r"""
+fn pair() async → list<int> { return [3, 12] }
+main async {
+    let _ task ← pair()
+    let [left, right] ← await task
+    console.out ⇇ "§\n"(left * right)
+}
+"""), b"36\n")
+
+    check(build(root, "pow_and_compare", r"""
+main {
+    let float base ← 4.0
+    console.out ⇇ "§ § § §\n"(-base, base.power(-1.0), 9 ≅ 9.0, 9.0 ≈ 9.000000001)
+}
+"""), b"-4.0 0.25 true true\n")
+
+    check(build(root, "text_bounds", r"""
+import from "norma:text"
+fn cap(string word, string ∪ none lower) → string {
+    if lower ⊨ none { return text.reverse(word) }
+    return text.keep_between(word, "c", "z")
+}
+main {
+    console.out ⇇ "§ § §\n"(cap("雪ab", null), cap("bmd", "c"), text.drop_between("xyz!", "x", "z"))
+}
+"""), "ba雪 md !\n".encode())
+
+    check(build(root, "sparse_matrix", r"""
+main {
+    let tf32[2, 3] grid ← [[0.0, 2.0, 0.0], [3.5, 0.0, 4.0]] ↦ tensor<f32, [2, 3]>
+    let sf32[2, 3] compressed ← grid ↦ sparse<f32, [2, 3]>
+    let tf32[2, 3] unpacked ← compressed ↦ tensor<f32, [2, 3]>
+    console.out ⇇ "§ § § §\n"(compressed.count_nonzero(), unpacked.rank(), unpacked[[1, 0]], unpacked[[0, 2]])
+}
+"""), b"3 2 3.5 0.0\n")
+
+    latin = root / "display.fab"
+    latin.write_text('''+++ toml
+locale = "la"
++++ faber
+importa ex "norma:console"
+incipit {
+    sit textus name ← "abc"
+    sit littera ∪ nihil x ← name.accipe(9)
+    console.out ⇇ "§ § §\\n"(x, 2 ≅ 2, 3 ≅ 4)
+}
+''')
+    script = root / "display.py"
+    script.write_bytes(invoke(PLUGIN, "emit", stdin=invoke(FABER, "emit", "-t", "hir", latin).stdout).stdout)
+    check(script, b"nihil verum falsum\n")
+
     check(build(root, "sorted_copy", r'''
 fn same<T>(T item) → T { return item }
 main {
