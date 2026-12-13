@@ -1004,11 +1004,16 @@ class WasmEmitter {
         let int step_loc ← st.alloc_local(-1, binary.VAL_I64)
         let int asc_loc ← st.alloc_local(-1, binary.VAL_I32)
 
+        let bool is_inf_end ← self.is_infinity_literal_expr(rks[2])
         self.emit_expr(mut st, rks[1])
         st.local_set(idx_loc)
-        self.emit_expr(mut st, rks[2])
-        st.local_set(end_loc)
-        self.emit_range_step_and_dir(mut st, rks, asc_only, idx_loc, end_loc, step_loc, asc_loc)
+
+        if ¬is_inf_end {
+            self.emit_expr(mut st, rks[2])
+            st.local_set(end_loc)
+        }
+
+        self.emit_range_step_and_dir(mut st, rks, asc_only or is_inf_end, idx_loc, end_loc, step_loc, asc_loc)
 
         st.op(binary.OP_BLOCK)
         st.op(binary.BLOCK_VOID)
@@ -1017,7 +1022,12 @@ class WasmEmitter {
         st.op(binary.OP_LOOP)
         st.op(binary.BLOCK_VOID)
         st.ctrl_depth ← st.ctrl_depth + 1
-        self.emit_range_exit_check(mut st, inclusive, idx_loc, end_loc, asc_loc)
+
+        if ¬is_inf_end {
+            self.emit_range_exit_check(mut st, inclusive, idx_loc, end_loc, asc_loc)
+        }
+
+        self.emit_for_guard(mut st, ks[9])
 
         # Inner block so `continue` jumps to the increment step!
         st.op(binary.OP_BLOCK)
@@ -1123,6 +1133,33 @@ class WasmEmitter {
         st.ctrl_depth ← st.ctrl_depth - 2
         st.op(binary.OP_END)
         st.op(binary.OP_END)
+    }
+
+    fn is_infinity_literal_expr(int expr_node) → bool {
+        let list<int> eks ← hir.kids_or_empty(self.htree, expr_node)
+
+        if eks.length() ≺ 5 or hir.head_sym(self.htree, eks[4]) ≢ "literal" then return false
+
+        let list<int> lks ← hir.kids_or_empty(self.htree, eks[4])
+        return lks.length() ≽ 2 and hir.head_sym(self.htree, lks[1]) ≡ "infinity"
+    }
+
+    fn emit_for_guard(mut FnState st, int guard_node) → void {
+        if hir.is_nil(self.htree, guard_node) or hir.head_sym(self.htree, guard_node) ≢ "guard" then return
+
+        let list<int> gks ← hir.kids_or_empty(self.htree, guard_node)
+
+        if gks.length() ≺ 3 then return
+
+        let string gkind ← hir.atom_text(self.htree, gks[1])
+        self.emit_expr(mut st, gks[2])
+
+        if gkind ≡ "while" {
+            st.op(binary.OP_I32_EQZ)
+        }
+
+        st.op(binary.OP_BR_IF)
+        binary.write_u32(mut st.code, 1)
     }
 
     fn emit_range_step_and_dir(mut FnState st, list<int> rks, bool asc_only, int idx_loc, int end_loc, int step_loc, int asc_loc) → void {

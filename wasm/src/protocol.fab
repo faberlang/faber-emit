@@ -15,11 +15,11 @@ fn capabilities_json() → string {
   "description": "Pure-Faber WebAssembly 1.0 binary emitter plugin consuming +++ sexp hir",
   "output_extension": "wasm",
   "supports_package": false,
-  "supports_build": false,
+  "supports_build": true,
   "supports_run": false,
   "input_tiers": ["hir"],
   "schema_versions": {
-    "hir": 158
+    "hir": 164
   }
 }»
 }
