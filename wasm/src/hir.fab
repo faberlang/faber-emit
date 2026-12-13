@@ -103,7 +103,7 @@ fn unescape_hir_string(string raw) → string {
     mut list<b8> out ← []
     mut int i ← 0
 
-    while i ≺ n {
+    for ∞ while i ≺ n {
         let int b ← (bs[i] ↦ u8) ↦ int
 
         if b ≡ 92 and i + 1 ≺ n {

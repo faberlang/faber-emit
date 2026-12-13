@@ -42,8 +42,9 @@ def test_capabilities():
     cap = json.loads(r.stdout)
     assert cap["target"] == "wasm", cap
     assert cap["output_extension"] == "wasm", cap
+    assert cap["supports_build"] is True, cap
     assert cap["input_tiers"] == ["hir"], cap
-    assert cap["schema_versions"]["hir"] == 158, cap
+    assert cap["schema_versions"]["hir"] == 164, cap
     print("[PASS] capabilities handshake")
 
 

@@ -18,7 +18,7 @@ main {
     mut int acc ← 0
     mut int k ← 1
 
-    while k ≼ 10 {
+    for ∞ while k ≼ 10 {
         acc ← acc + k
 
         if acc ≽ 15 then break
