@@ -6,17 +6,46 @@ Pure-Faber external emitter plugin targeting WebAssembly 1.0 (`.wasm` binary) wi
 
 - **Target**: `wasm`
 - **Output extension**: `.wasm` (direct binary encoding — no external `wat2wasm` required)
-- **Input tier**: `["hir"]` (schema `158`)
+- **Input tier**: `["hir"]` (schema `164`, `supports_package: true`, `supports_build: true`)
 - **Host ABI**:
   - `faber_rt_v1`: diagnostics, printing, assertions, traps, full text/string suite, formatting, options, lists/arrays, maps, sets, arbitrary-precision `inf` integers
   - `faber_aggregate`: `genus_id`, `struct_<n>`, `field_i32_to_<carrier>`, `set_field_i32_<carrier>`
   - `tela` / `web` browser seams (closed set): `dom.scope`, `dom.text_set`, `canvas2d.context`, `canvas2d.fill_rect`, `audio.context`, `audio.play`, `audio.on_ended`
   - `faber_external`: bind only via `options.external` aliases; otherwise refuse by identity
 
+## Installation
+
+Install a prebuilt release binary (Linux `x86_64` or macOS `arm64`) into `~/.faber/emitters/faber-emit-wasm` so `faber emit --target wasm` and `faber build --target wasm` discover it automatically:
+
+```bash
+TAG="wasm-v0.1.0"
+TRIPLE="aarch64-apple-darwin" # or x86_64-unknown-linux-gnu
+gh release download "$TAG" --repo faberlang/faber-emit \
+  --pattern "faber-emit-wasm-v*-${TRIPLE}.tar.gz" \
+  --pattern "faber-emit-wasm-v*-${TRIPLE}.tar.gz.sha256"
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum -c faber-emit-wasm-v*-"${TRIPLE}".tar.gz.sha256
+else
+  shasum -a 256 -c faber-emit-wasm-v*-"${TRIPLE}".tar.gz.sha256
+fi
+mkdir -p ~/.faber/emitters
+tar xzf faber-emit-wasm-v*-"${TRIPLE}".tar.gz -C /tmp
+install -m 0755 /tmp/bin/faber-emit-wasm ~/.faber/emitters/faber-emit-wasm
+```
+
+Or build from source:
+
+```bash
+(cd wasm && faber build --release .)
+mkdir -p ~/.faber/emitters
+install -m 0755 wasm/target/release/faber-emit-wasm ~/.faber/emitters/faber-emit-wasm
+```
+
 ## Running
 
 ```bash
 faber emit --target wasm program.fab -o program.wasm
+faber build --target wasm .
 ```
 
 Execute the emitted `.wasm` module in Node or a browser via `instantiateFaber`:
