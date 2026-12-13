@@ -124,7 +124,7 @@ jobs:
           d="${RUNNER_TEMP}/faber"; rm -rf "$d"; mkdir -p "$d"
           gh release download "${FABER_TAG}" --repo faberlang/releases --dir "$d" \
             --pattern "faber-v*-${TARGET}.tar.gz" --pattern "faber-v*-${TARGET}.tar.gz.sha256"
-          (cd "$d" && sha256sum -c ./*.tar.gz.sha256)
+          (cd "$d" && if command -v sha256sum >/dev/null 2>&1; then sha256sum -c ./*.tar.gz.sha256; else shasum -a 256 -c ./*.tar.gz.sha256; fi)
           tar xzf "$d"/*.tar.gz -C "$d"
           echo "FABER_BIN=$d/bin/faber" >> "$GITHUB_ENV"
 

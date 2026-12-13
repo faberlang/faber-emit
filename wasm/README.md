@@ -23,7 +23,11 @@ TRIPLE="aarch64-apple-darwin" # or x86_64-unknown-linux-gnu
 gh release download "$TAG" --repo faberlang/faber-emit \
   --pattern "faber-emit-wasm-v*-${TRIPLE}.tar.gz" \
   --pattern "faber-emit-wasm-v*-${TRIPLE}.tar.gz.sha256"
-sha256sum -c faber-emit-wasm-v*-"${TRIPLE}".tar.gz.sha256
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum -c faber-emit-wasm-v*-"${TRIPLE}".tar.gz.sha256
+else
+  shasum -a 256 -c faber-emit-wasm-v*-"${TRIPLE}".tar.gz.sha256
+fi
 mkdir -p ~/.faber/emitters
 tar xzf faber-emit-wasm-v*-"${TRIPLE}".tar.gz -C /tmp
 install -m 0755 /tmp/bin/faber-emit-wasm ~/.faber/emitters/faber-emit-wasm
