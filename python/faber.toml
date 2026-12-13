@@ -13,3 +13,7 @@ target = "clif"
 
 [locale]
 locale = "en"
+
+[emitter]
+target = "python"
+entry = "src/main.fab"

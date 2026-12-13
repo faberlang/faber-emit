@@ -118,7 +118,7 @@ fn decode_def_id(sexp.Tree tree, int node_id) → int {
 
     let list<int> ks ← sexp.kids_of(tree, node_id)
 
-    if ks.length() ≺ 3 or head_sym(tree, node_id) ≢ "def" then return -1
+    if ks.length() ≢ 3 or head_sym(tree, node_id) ≢ "def" then return -1
 
     let int base ← def_band_base(sexp.text(tree, ks[1]))
 
@@ -128,6 +128,14 @@ fn decode_def_id(sexp.Tree tree, int node_id) → int {
 
     if idx ≺ 0 then return -1
 
+    # Offsets must remain in their declared band. Check before adding.
+    if idx ≺ 0 or idx ≽ 4294967295 - base then return -1
+    if base ≡ DEF_BASE_BUILTIN and (idx ≡ 0 or idx ≽ DEF_BASE_USER) then return -1
+    if base ≡ DEF_BASE_USER and base + idx ≽ DEF_BASE_HIR_SYNTH then return -1
+    if base ≡ DEF_BASE_HIR_SYNTH and base + idx ≽ DEF_BASE_CLOSURE then return -1
+    if base ≡ DEF_BASE_CLOSURE and base + idx ≽ DEF_BASE_PKG_MIR then return -1
+    if base ≡ DEF_BASE_PKG_MIR and base + idx ≽ DEF_BASE_PROVIDER then return -1
+    if base ≡ DEF_BASE_PROVIDER and base + idx ≽ DEF_BASE_COMPANION then return -1
     return base + idx
 }
 
@@ -160,17 +168,16 @@ fn type_node(list<int> type_nodes, int ty_id) → int {
 
 @ public
 fn resolve_alias_node(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
-    let int nid ← type_node(type_nodes, ty_id)
-
-    if nid ≺ 0 then return -1
-
-    if head_sym(tree, nid) ≡ "alias" {
-        let list<int> ks ← kids_or_empty(tree, nid)
-
-        if ks.length() ≽ 3 then return resolve_alias_node(tree, type_nodes, parse_int_atom(tree, ks[2]))
+    mut int current ← ty_id
+    # An acyclic chain must end within the type table.
+    for range 0 ‥ type_nodes.length() let step {
+        let _ nid ← type_node(type_nodes, current)
+        if nid ≺ 0 or head_sym(tree, nid) ≢ "alias" then return nid
+        let _ ks ← kids_or_empty(tree, nid)
+        if ks.length() ≺ 3 then return -1
+        current ← parse_int_atom(tree, ks[2])
     }
-
-    return nid
+    return -1
 }
 
 @ public
