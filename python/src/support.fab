@@ -1,0 +1,222 @@
++++ toml
+locale = "en"
+
++++ faber
+# Standard-library helpers shared by emitted modules.
+@ public
+fn prelude() → string {
+    return «
+        import sys
+
+        # A script called decimal.py must not import itself as the standard library.
+        _script_dir = (__name__ == '__main__' and sys.path
+                       and not getattr(sys.flags, 'safe_path', False)
+                       and not sys.flags.isolated)
+        if _script_dir:
+            _first = sys.path.pop(0)
+        try:
+            import asyncio
+            import math
+            import operator
+            import itertools
+            import struct
+            from decimal import Decimal, ROUND_HALF_EVEN
+        finally:
+            if _script_dir:
+                sys.path.insert(0, _first)
+
+        class _Object(dict):
+            def __init__(self, kind, fields, name=None):
+                super().__init__(fields)
+                self.kind = kind
+                self.name = name
+
+        def _is_kind(value, kind):
+            return isinstance(value, _Object) and value.kind == kind
+
+        class _Failure(Exception):
+            pass
+
+        def _recover(call, fallback):
+            try:
+                return call()
+            except _Failure:
+                return fallback()
+
+        def _trap(reason):
+            print('error: ' + reason, file=sys.stderr)
+            raise SystemExit(70)
+
+        def _abort():
+            print('abort: assertion failed', file=sys.stderr)
+            raise SystemExit(70)
+
+        def _at(items, i):
+            if not 0 <= i < len(items):
+                raise _Failure('at: index out of range or key missing')
+            return items[i]
+
+        def _slice(text, lo, hi):
+            if not 0 <= lo <= hi <= len(text):
+                raise _Failure(f'slice_out_of_range {lo} {hi} {len(text)}')
+            return text[lo:hi]
+
+        def _faber_char(s, i):
+            if i < 0:
+                _trap('expected non-negative integer index')
+            if 0 <= i < len(s):
+                return s[i]
+            _trap('text index out of bounds')
+
+        def _faber_read():
+            line = sys.stdin.readline()
+            return line.removesuffix('\n') if line else None
+
+        def _store(value, width, policy, context):
+            size = 1 << int(width[1:])
+            lower = -(size // 2) if width[0] == 'i' else 0
+            upper = lower + size - 1
+            if lower <= value <= upper:
+                return value
+            if policy == 'modular-word':
+                return (value - lower) % size + lower
+            if policy == 'saturating-word':
+                return min(upper, max(lower, value))
+            _trap(f'{value} does not fit in `{width}`{context}')
+
+        def _walk(begin, end, step, inclusive, implied):
+            if step <= 0:
+                _trap('range step must be positive')
+            if end is None:
+                return itertools.count(begin, step)
+            direction = -1 if begin > end and not implied else 1
+            return range(begin, end + direction * inclusive, direction * step)
+
+        def _lockstep(*sources):
+            if len({len(source) for source in sources}) != 1:
+                _trap('iteration sources must have equal length')
+            return zip(*sources)
+
+        def _divide(left, right, operation):
+            if not right:
+                _trap('integer division failed')
+            return operation(left, right)
+
+        def _shift(value, count, left):
+            if count < 0:
+                _trap('negative shift count')
+            if left and value and count > 64:
+                _trap('integer overflow')
+            return value << count if left else value >> count
+
+        def _index(items, i):
+            if not 0 <= i < len(items):
+                _trap('array index out of bounds')
+            return items[i]
+
+        def _set_index(items, i, value):
+            _index(items, i)
+            items[i] = value
+
+        def _sum(items):
+            result = 0
+            for item in items:
+                result += item
+                if not -(1 << 63) <= result < 1 << 64:
+                    _trap('integer overflow')
+            return result
+
+        def _float_text(value, narrow):
+            if not math.isfinite(value):
+                return 'NaN' if math.isnan(value) else str(value)
+            text = repr(value)
+            if narrow:
+                for digits in range(1, 10):
+                    text = format(value, f'.{digits}g')
+                    if _f32(float(text)) == value:
+                        break
+            text = format(Decimal(text), 'f')
+            return text if '.' in text else text + '.0'
+
+        def _decimal_store(value):
+            value = value.quantize(Decimal('0.00000001'), rounding=ROUND_HALF_EVEN)
+            if not -(1 << 63) <= value * 100000000 < (1 << 63):
+                raise _Failure('text to integer conversion out of range')
+            return value
+
+        def _f32(value):
+            try:
+                return struct.unpack('!f', struct.pack('!f', value))[0]
+            except OverflowError:
+                return math.copysign(math.inf, value)
+
+        def _tensor(values, shape):
+            count = math.prod(shape)
+            if len(values) != count:
+                print(f'error: tensor conversion expected {count} elements, got {len(values)}', file=sys.stderr)
+                raise SystemExit(65)
+            return list(values)
+
+        def _mean(items):
+            return _f32(sum(items) / len(items)) if items else math.nan
+
+        def _filled(value, supplied, shape):
+            if supplied != shape:
+                _trap('tensor create invalid shape')
+            return [_f32(value)] * math.prod(shape)
+
+        def _offset(shape, coords):
+            if len(shape) != len(coords):
+                _trap('tensor get invalid index')
+            position = 0
+            for extent, i in zip(shape, coords):
+                if not 0 <= i < extent:
+                    _trap('tensor get invalid index')
+                position = position * extent + i
+            return position
+
+        def _get(values, shape, coords):
+            return values[_offset(shape, coords)]
+
+        def _put(values, shape, coords, value):
+            values[_offset(shape, coords)] = _f32(value)
+
+        def _matmul(a, left_shape, b, right_shape):
+            rows, k = left_shape
+            inner, columns = right_shape
+            if k != inner:
+                _trap('tensor matmul inner dimension mismatch')
+            result = []
+            for i in range(rows):
+                for j in range(columns):
+                    total = 0.0
+                    for t in range(k):
+                        total += a[i * k + t] * b[t * columns + j]
+                    result.append(_f32(total))
+            return result
+
+        def _elementwise(left, right, op):
+            if len(left) != len(right):
+                _trap('tensor broadcast shape mismatch')
+            return [_f32(op(x, y)) for x, y in zip(left, right)]
+
+        def _order(x):
+            if isinstance(x, float):
+                if math.isnan(x):
+                    return (1, 0, 0)
+                return (0, x, math.copysign(1, x))
+            return x
+
+        def _show(value, nested=False):
+            if isinstance(value, bool):
+                return 'true' if value else 'false'
+            if isinstance(value, _Object):
+                fields = ', '.join(key + ' = ' + _show(item, True) for key, item in value.items())
+                return value.name + ' { ' + fields + ' }'
+            if isinstance(value, list):
+                return '[' + ', '.join(_show(v, True) for v in value) + ']'
+            if isinstance(value, str) and nested:
+                return '"' + value + '"'
+            return str(value)
+        »
+}

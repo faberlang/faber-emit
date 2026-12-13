@@ -1,0 +1,223 @@
+"""Exercise the executable contract with fresh HIR, including failure paths."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FABER = os.environ.get("FABER", "faber")
+PLUGIN = Path(os.environ.get("PYTHON_EMITTER", ROOT / "target/faber-emit-python"))
+
+
+def invoke(*args, stdin=b"", status=0):
+    result = subprocess.run(args, input=stdin, capture_output=True, timeout=90)
+    assert result.returncode == status, (args, result.returncode, result.stderr)
+    return result
+
+
+def build(root, name, source):
+    unit = root / (name + ".fab")
+    unit.write_text('import from "norma:console"\n' + source)
+    document = invoke(FABER, "emit", "--target", "hir", unit).stdout
+    script = root / (name + ".py")
+    script.write_bytes(invoke(PLUGIN, "emit", stdin=document).stdout)
+    return script
+
+
+def check(script, stdout, *args, stderr=b"", status=0):
+    result = invoke(sys.executable, script, *args, status=status)
+    assert (result.stdout, result.stderr) == (stdout, stderr), (script, args, result)
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    check(build(root, "sorted_copy", r'''
+fn same<T>(T item) → T { return item }
+main {
+    let list<f64> numbers ← [0.0, -0.0, -4.5, 3.0]
+    console.out ⇇ "§\n"(sort via asc from numbers)
+    console.out ⇇ "§\n"(sort via desc from numbers)
+    console.out ⇇ "§\n"(numbers)
+    console.out ⇇ "§\n"(same<string>("kept"))
+}
+'''), b"[-4.5, -0.0, 0.0, 3.0]\n[3.0, 0.0, -0.0, -4.5]\n[0.0, -0.0, -4.5, 3.0]\nkept\n")
+
+    check(build(root, "choices", r'''
+union Choice {
+    Value { int amount },
+    Missing
+}
+fn amount_of(record<cost: int> ∪ Choice choice) → int {
+    match choice {
+        case record as row { return row.cost }
+        case Value let amount { return amount }
+        case Missing { return -1 }
+    }
+    return 0
+}
+main {
+    let Choice full ← variant Value { amount = 9 } ∷ Choice
+    let Choice absent ← variant Missing ∷ Choice
+    let record<cost: int> row ← record<cost: int> { cost = 18 }
+    console.out ⇇ "§ § §\n"(amount_of(full), amount_of(absent), amount_of(row))
+}
+'''), b"9 -1 18\n")
+
+    check(build(root, "captures", r'''
+class Meter {
+    mut int level
+}
+fn tick(mut Meter meter, mut int total, mut list<int> log) → void {
+    meter.level ← meter.level + 2
+    total ← total + meter.level
+    log.append(total)
+}
+main {
+    mut Meter meter ← Meter { level = 1 }
+    mut int total ← 0
+    mut list<int> log ← []
+    let () capture → int action ← fn () capture → int {
+        tick(mut meter, mut total, mut log)
+        return log.length()
+    }
+    console.out ⇇ "§ §\n"(action(), action())
+    console.out ⇇ "§ § §\n"(meter.level, total, log)
+}
+'''), b"1 2\n5 8 [3, 8]\n")
+
+    check(build(root, "recovery", r'''
+class Bin {
+    mut int left
+    fn take(int n) → int ⇥ string {
+        if self.left ≺ n { throw "empty" }
+        self.left ← self.left - n
+        return self.left
+    }
+}
+main {
+    mut Bin bin ← Bin { left = 6 }
+    do {
+        console.out ⇇ "§\n"(bin.take(2))
+        console.out ⇇ "§\n"(bin.take(8))
+    }
+    catch reason { console.err ⇇ reason }
+    console.out ⇇ "§ §\n"(bin.take(1) ⊥ 0, bin.take(9) ⊥ -2)
+}
+'''), b"4\n3 -2\n", stderr=b"empty")
+
+    check(build(root, "decimal", r'''
+fn grows(bool active, d64 n) → bool ⇥ string {
+    return active and ((n + 1.0) ↦ d64) ≻ n
+}
+main {
+    let d64 n ← 92233720368.54775807
+    do {
+        console.out ⇇ "§\n"(grows(false, n))
+        console.out ⇇ "§\n"(grows(true, n))
+    }
+    catch error { console.out ⇇ "overflow" }
+}
+'''), b"false\noverflow")
+
+    check(build(root, "elementwise", r'''
+main {
+    let list<f32> values ← [1.5, 2.0, 3.0, 0.5]
+    mut tf32[2, 2] x ← values ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] doubled ← x + x
+    let tf32[2, 2] original ← doubled - x
+    let tf32[2, 2] squared ← original ⊙ x
+    console.out ⇇ "§\n"(squared.flatten())
+}
+'''), b"[2.25, 4.0, 9.0, 0.25]\n")
+
+    check(build(root, "widths", r'''
+fn expand(u8 value) → u16 { return value + value }
+fn small(int value) → i8 {
+    let i8 result ← value
+    return result
+}
+main {
+    let u8 input ← 140
+    let wrapping<u8> wrapped ← input + input
+    let saturating<u8> limited ← input + input
+    console.out ⇇ "§ § §\n"(expand(input), wrapped, limited)
+    console.out ⇇ "§\n"(small(-129))
+}
+'''), b"280 24 255\n", status=70,
+          stderr=b"error: -129 does not fit in `i8` (declaration of `result`)\n")
+
+    check(build(root, "paths", r'''
+main {
+    let list<int> lhs ← [1, 4, 7]
+    let list<int> rhs ← [9, 3, 2]
+    mut list<int> kept ← []
+    for from lhs with rhs let a with b if a ≻ b {
+        kept.append(a)
+    }
+    kept[0] ← 5
+    for range 3 ‥ 0 let n {
+        console.out ⇇ "§"(n)
+    }
+    console.out ⇇ " §\n"(kept)
+}
+'''), b"321 [5, 7]\n")
+
+    check(build(root, "awaited", r'''
+fn require_positive(int n) async → int ⇥ string {
+    if n ≺ 1 { throw "positive required" }
+    return n
+}
+main async {
+    do {
+        let int first ↢ require_positive(8)
+        console.out ⇇ "§"(first)
+        let int next ↢ require_positive(0)
+        console.out ⇇ "§"(next)
+    }
+    catch reason { console.err ⇇ reason }
+}
+'''), b"8", stderr=b"positive required")
+
+    check(build(root, "text_index", r'''
+main {
+    let string word ← "naïve"
+    let int index ← -1
+    console.out ⇇ "§\n"(word[index])
+}
+'''), b"", stderr=b"error: expected non-negative integer index\n", status=70)
+
+    check(build(root, "matrix", r'''
+main {
+    mut tf32[1, 2] row ← tf32[1, 2] {}
+    mut tf32[2, 1] column ← tf32[2, 1] {}
+    row[[0, 0]] ← 2.0
+    row[[0, 1]] ← 3.5
+    column[[0, 0]] ← 4.0
+    column[[1, 0]] ← 2.0
+    let tf32[1, 1] answer ← row ⋅ column
+    console.out ⇇ "§\n"(answer[[0, 0]])
+}
+'''), b"15.0\n")
+
+    cli = build(root, "commands", r'''
+@ command { name = "show" }
+@ alias "s"
+@ operand { type = string, binding = text, description = "Input" }
+fn show() args args → void {
+    if args.loud { console.out ⇇ "!" }
+    console.out ⇇ args.text
+}
+@ cli { name = "demo" }
+@ version "2.1"
+@ option { binding = loud, short = "l", long = "loud", type = bool, description = "Add prefix", global = true }
+main args args {}
+''')
+    check(cli, b"!hello", "-l", "s", "hello")
+    check(cli, b"!hello", "show", "--loud", "hello")
+    check(cli, b"-l", "show", "--", "-l")
+    check(cli, b"2.1\n", "--version")
+    check(cli, b"", "show", stderr=b"error: missing operand 'text'\n", status=2)
+    check(cli, b"", "--bad", stderr=b"error: unknown option '--bad'\n", status=2)
+    print("Collection, generic, union, capture, recovery, decimal, tensor and CLI probes passed")

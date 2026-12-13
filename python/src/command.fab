@@ -1,0 +1,90 @@
++++ toml
+locale = "en"
+
++++ faber
+# The producer supplies normalized routes, bindings, options and operands.
+@ public
+fn runtime() → string {
+    return «
+        def _cli(name, version, summary, shared, options, operands, commands):
+            def fail(message):
+                print('error: ' + message, file=sys.stderr)
+                raise SystemExit(2)
+
+            def spellings(flag):
+                _, short, long, _ = flag
+                return (['-' + short] if short else []) + (['--' + long] if long else [])
+
+            def help_for(command, text, flags, args, root):
+                usage = 'Usage: ' + command
+                if flags:
+                    usage += ' [OPTIONS]'
+                if root and commands:
+                    usage += ' <COMMAND>'
+                print(usage + ''.join(' <' + key + '>' for key, _ in args))
+                if text:
+                    print('\n' + text)
+                if flags:
+                    print('\nGlobal Options:' if root and commands else '\nOptions:')
+                    for flag in flags:
+                        print('  ' + ', '.join(spellings(flag)).ljust(24) + (flag[3] or ''))
+                if args:
+                    print('\nOperands:')
+                    for key, description in args:
+                        print('  ' + key.ljust(24) + (description or ''))
+                if root and commands:
+                    print('\nCommands:')
+                    for route, aliases, description, *_ in commands:
+                        suffix = ' (alias: ' + ', '.join(aliases) + ')' if aliases else ''
+                        print('  ' + route.ljust(24) + (description or '') + suffix)
+                print('\n  -h, --help              Print help')
+                if root and version:
+                    print('      --version           Print version')
+
+            values = {}
+            def parse(raw, command, text, flags, args, root):
+                keys = {word: flag[0] for flag in flags for word in spellings(flag)}
+                for flag in flags:
+                    values.setdefault(flag[0], False)
+                positional = []
+                for i, item in enumerate(raw):
+                    if item in ('--help', '-h'):
+                        help_for(command, text, flags, args, root)
+                        raise SystemExit(0)
+                    if item == '--version' and root and version:
+                        print(version)
+                        raise SystemExit(0)
+                    if item == '--' and not (root and commands):
+                        positional.extend(raw[i+1:])
+                        break
+                    if item.startswith('-') and len(item) > 1:
+                        key = item.partition('=')[0]
+                        if key not in keys:
+                            fail(f"unknown option '{item}'")
+                        values[keys[key]] = True
+                    elif root and commands:
+                        return raw[i:]
+                    else:
+                        positional.append(item)
+                for i, (key, _) in enumerate(args):
+                    if i >= len(positional):
+                        fail(f"missing operand '{key}'")
+                    values[key] = positional[i]
+                if len(positional) > len(args):
+                    fail(f"unexpected operand '{positional[len(args)]}'")
+                return []
+
+            tail = parse(sys.argv[1:], name, summary, shared + options, operands, True)
+            if not commands:
+                return values
+            if tail:
+                for route, aliases, text, function, takes_args, flags, args in commands:
+                    if tail[0] == route or tail[0] in aliases:
+                        parse(tail[1:], name + ' ' + route, text, shared + flags, args, False)
+                        function(values) if takes_args else function()
+                        raise SystemExit(0)
+                print(f"error: unknown command '{tail[0]}'", file=sys.stderr)
+            help_for(name, summary, shared, [], True)
+            raise SystemExit(2)
+        »
+}
