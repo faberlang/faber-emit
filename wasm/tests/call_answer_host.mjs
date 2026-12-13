@@ -191,4 +191,47 @@ asyncInst.exports.main();
 assert.equal(domAsync.get("#count"), "0");
 assert.equal(asyncInst.answer("salutatio:saluta", "async"), "salve async");
 
-console.log("[PASS] call/answer routes: in-module direct, host typed openers/results, async callback, fail-closed, instantiateFaberAsync");
+// 3. Warm instance reuse via createSession(): interleaved routes, diagnostics, deferred async callbacks, and host preservation
+const domA = new Map();
+const stateA = new Map();
+const pendingA = [];
+const diagA = [];
+const domB = new Map();
+const stateB = new Map();
+const pendingB = [];
+const diagB = [];
+
+const makeSessionRoutes = (d, s, p) => (ans) => ({
+  "runtime:dom_text_set": ([id, value]) => d.set(id, value),
+  "runtime:state_get_int": (key) => s.get(key) ?? 0,
+  "runtime:state_set_int": ([key, val]) => s.set(key, Number.parseInt(val, 10) || 0),
+  "runtime:http_send": ([url, method, body, doneRoute]) => {
+    p.push(Promise.resolve().then(() => ans(doneRoute, `${method} ${url} (${body}) => verified`)));
+  },
+});
+
+const sessA = inst.createSession({ routes: makeSessionRoutes(domA, stateA, pendingA), onDiagnostic: (l) => diagA.push(l) });
+const sessB = inst.createSession({ routes: makeSessionRoutes(domB, stateB, pendingB), onDiagnostic: (l) => diagB.push(l) });
+
+assert.equal(sessA.answer("counter:inc", "2"), "");
+assert.equal(sessB.answer("counter:inc", "5"), "");
+assert.equal(sessA.answer("counter:inc", "3"), "");
+assert.equal(stateA.get("count"), 5);
+assert.equal(stateB.get("count"), 5);
+assert.equal(domA.get("#count"), "5");
+assert.equal(domB.get("#count"), "5");
+assert.equal(state.get("count"), 0, "base host state unaffected by sessions");
+
+sessA.answer("verify:start", "run-a");
+sessB.answer("verify:start", "run-b");
+await Promise.all([...pendingA, ...pendingB]);
+assert.equal(domA.get("#status"), "POST /api/runs/run-a/verify (sig) => verified");
+assert.equal(domB.get("#status"), "POST /api/runs/run-b/verify (sig) => verified");
+assert.equal(dom.get("#status"), "POST /api/runs/run-42/verify (sig) => verified", "base host DOM unaffected");
+assert.equal(inst.answer("salutatio:saluta", "host"), "salve host", "base host.answer still works afterwards");
+assert.notEqual(sessA.texts, sessB.texts);
+assert.notEqual(sessA.handles, sessB.handles);
+assert.equal(diagA.length, 0);
+assert.equal(diagB.length, 0);
+
+console.log("[PASS] call/answer routes: in-module direct, host typed openers/results, async callback, fail-closed, instantiateFaberAsync, createSession");
