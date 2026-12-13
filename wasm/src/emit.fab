@@ -18,6 +18,7 @@ class FnDecl {
     let string name
     let list<int> param_defs
     let list<int> param_types
+    let list<int> param_ty_ids
     let int ret_wasm_type
     let int ret_ty_id
     let int body_node
@@ -32,6 +33,7 @@ class FnState {
     mut list<int> local_defs
     mut list<int> local_indices
     mut list<int> local_types
+    mut list<int> local_ty_ids
     mut int param_count
     mut int ret_wasm_type
     mut int ctrl_depth
@@ -46,9 +48,27 @@ class FnState {
             self.local_defs.append(def_id)
             self.local_indices.append(idx)
             self.local_types.append(wasm_ty)
+            self.local_ty_ids.append(-1)
         }
 
         return idx
+    }
+
+    fn set_local_ty_id(int def_id, int ty_id) → void {
+        for range 0 ‥ self.local_defs.length() let i {
+            if self.local_defs[i] ≡ def_id {
+                self.local_ty_ids[i] ← ty_id
+                return
+            }
+        }
+    }
+
+    fn find_local_ty_id(int def_id) → int {
+        for range 0 ‥ self.local_defs.length() let i {
+            if self.local_defs[i] ≡ def_id then return self.local_ty_ids[i]
+        }
+
+        return -1
     }
 
     fn find_local(int def_id) → int {
@@ -90,6 +110,12 @@ class FnState {
 }
 
 @ public
+class AnswerRoute {
+    let string route
+    let int fn_decl_idx
+}
+
+@ public
 class WasmEmitter {
     let sexp.Tree htree
     let list<int> type_nodes
@@ -98,6 +124,7 @@ class WasmEmitter {
     mut list<int> const_defs
     mut list<int> const_exprs
     mut list<FnDecl> fn_decls
+    mut list<AnswerRoute> answer_routes
     mut string err_issue
     mut string err_shape
     mut string err_msg
@@ -354,6 +381,7 @@ class WasmEmitter {
                 name ← fd.name,
                 param_defs ← fd.param_defs,
                 param_types ← fd.param_types,
+                param_ty_ids ← fd.param_ty_ids,
                 ret_wasm_type ← fd.ret_wasm_type,
                 ret_ty_id ← fd.ret_ty_id,
                 body_node ← fd.body_node,
@@ -370,6 +398,12 @@ class WasmEmitter {
 
         if ¬hir.is_nil(self.htree, entry_node) {
             self.emit_entry_block(entry_node)
+
+            if self.has_err() then return []
+        }
+
+        if self.answer_routes.length() ≻ 0 {
+            self.emit_answer_dispatcher()
 
             if self.has_err() then return []
         }
@@ -397,6 +431,8 @@ class WasmEmitter {
                 return
             }
 
+            if self.is_skipped_builtin_item(ks[2], kind) then continue
+
             if kind ≡ "import" {
                 self.collect_import(payload)
             }
@@ -412,7 +448,7 @@ class WasmEmitter {
                 self.collect_struct(def_id, payload)
             }
             elif kind ≡ "function" {
-                self.collect_function(def_id, payload)
+                self.collect_function_item(def_id, annots, payload)
             }
             else {
                 self.set_err("wasm_unsupported_item", kind, «unsupported top-level item kind: §»(kind))
@@ -421,6 +457,22 @@ class WasmEmitter {
 
             if self.has_err() then return
         }
+    }
+
+    fn collect_function_item(int def_id, int annots, int payload) → void {
+        let int fn_idx ← self.fn_decls.length()
+        self.collect_function(def_id, payload)
+        let string answer_route ← self.extract_ad_route(annots)
+
+        if answer_route.length() ≻ 0 and fn_idx ≺ self.fn_decls.length() {
+            self.answer_routes.append(AnswerRoute { route ← answer_route, fn_decl_idx ← fn_idx })
+        }
+    }
+
+    fn is_skipped_builtin_item(int def_node, string kind) → bool {
+        if ¬hir.is_builtin_def(self.htree, def_node) then return false
+
+        return kind ≡ "enum" or kind ≡ "struct"
     }
 
     fn has_annotation(int annots_node, string target_name) → bool {
@@ -433,6 +485,108 @@ class WasmEmitter {
         }
 
         return false
+    }
+
+    fn extract_ad_route(int annots_node) → string {
+        let list<int> ks ← hir.kids_or_empty(self.htree, annots_node)
+
+        for range 1 ‥ ks.length() let i {
+            let list<int> aks ← hir.kids_or_empty(self.htree, ks[i])
+
+            if aks.length() ≽ 3 and hir.atom_text(self.htree, aks[1]) ≡ "ad" {
+                let list<int> fks ← hir.kids_or_empty(self.htree, aks[2])
+
+                for range 1 ‥ fks.length() let j {
+                    let list<int> fk ← hir.kids_or_empty(self.htree, fks[j])
+
+                    if fk.length() ≽ 3 and hir.atom_text(self.htree, fk[1]) ≡ "route" {
+                        let list<int> vks ← hir.kids_or_empty(self.htree, fk[2])
+
+                        if vks.length() ≽ 2 {
+                            return hir.atom_text(self.htree, vks[1])
+                        }
+                    }
+                }
+            }
+        }
+
+        return ""
+    }
+
+    fn find_answer_fn(string route_name) → int {
+        for from self.answer_routes let ar {
+            if ar.route ≡ route_name then return ar.fn_decl_idx
+        }
+
+        return -1
+    }
+
+    fn emit_answer_dispatcher() → void {
+        let int tidx ← self.mod.add_type([binary.VAL_I32, binary.VAL_I32], [binary.VAL_I32])
+        mut FnState st ← FnState {
+            code ← [],
+            extra_locals ← [],
+            local_defs ← [],
+            local_indices ← [],
+            local_types ← [],
+            local_ty_ids ← [],
+            param_count ← 2,
+            ret_wasm_type ← binary.VAL_I32,
+            ctrl_depth ← 0,
+            break_depths ← [],
+            cont_depths ← []
+        }
+
+        for from self.answer_routes let ar {
+            let FnDecl fd ← self.fn_decls[ar.fn_decl_idx]
+            st.local_get(0)
+            self.emit_text_const(mut st, ar.route)
+            st.call(self.mod.imp_text_eq)
+            st.op(binary.OP_IF)
+            st.op(binary.BLOCK_VOID)
+
+            if fd.param_types.length() ≡ 1 {
+                if fd.param_types[0] ≡ binary.VAL_I32 {
+                    st.local_get(1)
+                }
+                elif fd.param_types[0] ≡ binary.VAL_I64 {
+                    st.local_get(1)
+                    st.call(self.mod.imp_text_parse_integer)
+                }
+                else {
+                    st.i32_const(0)
+                }
+            }
+
+            st.call(fd.wasm_fn_idx)
+            let string rk ← self.type_kind(fd.ret_ty_id)
+
+            if rk ≡ "string" {
+                st.op(binary.OP_RETURN)
+            }
+            elif rk ≡ "int" {
+                st.call(self.mod.imp_text_from_i64)
+                st.op(binary.OP_RETURN)
+            }
+            elif rk ≡ "float" {
+                st.call(self.mod.imp_text_from_f64)
+                st.op(binary.OP_RETURN)
+            }
+            elif rk ≡ "bool" {
+                st.call(self.mod.imp_text_from_bool)
+                st.op(binary.OP_RETURN)
+            }
+            else {
+                self.emit_text_const(mut st, "")
+                st.op(binary.OP_RETURN)
+            }
+
+            st.op(binary.OP_END)
+        }
+
+        st.i32_const(-1)
+        let int fidx ← self.mod.add_func(tidx, st.extra_locals, st.code)
+        self.mod.add_export("__faber_answer", binary.KIND_FUNC, fidx)
     }
 
     fn collect_import(int payload) → void {
@@ -509,6 +663,7 @@ class WasmEmitter {
         let list<int> pks ← hir.kids_or_empty(self.htree, ks[3])
         mut list<int> pdefs ← []
         mut list<int> ptypes ← []
+        mut list<int> pty_ids ← []
 
         for range 1 ‥ pks.length() let i {
             let list<int> pk ← hir.kids_or_empty(self.htree, pks[i])
@@ -521,6 +676,7 @@ class WasmEmitter {
 
             pdefs.append(hir.decode_def_id(self.htree, pk[1]))
             ptypes.append(self.wasm_val_type(pty_id))
+            pty_ids.append(pty_id)
         }
 
         let int ret_ty_id ← hir.parse_int_atom(self.htree, ks[5])
@@ -540,6 +696,7 @@ class WasmEmitter {
             name ← name,
             param_defs ← pdefs,
             param_types ← ptypes,
+            param_ty_ids ← pty_ids,
             ret_wasm_type ← ret_wty,
             ret_ty_id ← ret_ty_id,
             body_node ← ks[7],
@@ -555,6 +712,7 @@ class WasmEmitter {
             local_defs ← [],
             local_indices ← [],
             local_types ← [],
+            local_ty_ids ← [],
             param_count ← fd.param_types.length(),
             ret_wasm_type ← fd.ret_wasm_type,
             ctrl_depth ← 0,
@@ -566,6 +724,7 @@ class WasmEmitter {
             st.local_defs.append(fd.param_defs[i])
             st.local_indices.append(i)
             st.local_types.append(fd.param_types[i])
+            st.local_ty_ids.append(fd.param_ty_ids[i])
         }
 
         self.emit_display_tokens_init(mut st)
@@ -590,6 +749,7 @@ class WasmEmitter {
             local_defs ← [],
             local_indices ← [],
             local_types ← [],
+            local_ty_ids ← [],
             param_count ← 0,
             ret_wasm_type ← 0,
             ctrl_depth ← 0,
@@ -679,6 +839,7 @@ class WasmEmitter {
         if wty ≡ 0 then return
 
         let int lidx ← st.alloc_local(def_id, wty)
+        st.set_local_ty_id(def_id, ty_id)
 
         if ¬hir.is_nil(self.htree, init_node) {
             self.emit_expr(mut st, init_node)
@@ -1604,11 +1765,249 @@ class WasmEmitter {
         if ks.length() ≺ 2 then return
 
         let list<int> sks ← hir.kids_or_empty(self.htree, ks[1])
+
+        if sks.length() ≽ 5 and hir.head_sym(self.htree, sks[4]) ≡ "route" {
+            self.emit_route_conversion(mut st, sks[4], target_ty)
+            return
+        }
+
         let int src_ty ← when sks.length() ≽ 4 then hir.parse_int_atom(self.htree, sks[3]) else -1
         let string sk ← self.type_kind(src_ty)
         let string tk ← self.type_kind(target_ty)
         self.emit_expr(mut st, ks[1])
         self.emit_conversion_cast(mut st, sk, tk, target_ty)
+    }
+
+    fn route_opener_kind_code(string ok, int ty_id) → int {
+        if ok ≡ "int" then return 1
+
+        if ok ≡ "float" then return 2
+
+        if ok ≡ "bool" then return 3
+
+        if ok ≡ "string" then return 4
+
+        if ok ≡ "array" {
+            let string ek ← self.array_elem_kind(ty_id)
+
+            if ek ≡ "string" then return 5
+
+            if ek ≡ "int" then return 6
+
+            return 7
+        }
+
+        return 8
+    }
+
+    fn emit_route_opener_bits_cast(mut FnState st, int kind_code) → void {
+        if kind_code ≡ 2 {
+            st.op(binary.OP_I64_REINTERPRET_F64)
+        }
+        elif kind_code ≢ 1 {
+            st.op(binary.OP_I64_EXTEND_I32_S)
+        }
+    }
+
+    fn emit_route_opener(mut FnState st, int opener_node) → void {
+        if opener_node ≺ 0 or hir.is_nil(self.htree, opener_node) {
+            st.i32_const(0)
+            st.i64_const(0)
+            return
+        }
+
+        let list<int> oks ← hir.kids_or_empty(self.htree, opener_node)
+        let int oty ← when oks.length() ≽ 4 then hir.parse_int_atom(self.htree, oks[3]) else -1
+        let string ok ← self.type_kind(oty)
+
+        if oks.length() ≽ 5 and ok ≡ "unsupported" {
+            self.emit_route_value_opener(mut st, oks[4])
+            return
+        }
+
+        let int kc ← self.route_opener_kind_code(ok, oty)
+        st.i32_const(kc)
+        self.emit_expr(mut st, opener_node)
+        self.emit_route_opener_bits_cast(mut st, kc)
+    }
+
+    fn emit_route_value_opener(mut FnState st, int body) → void {
+        let string bkind ← hir.head_sym(self.htree, body)
+
+        if bkind ≡ "array" {
+            self.emit_route_value_array(mut st, body)
+        }
+        elif bkind ≡ "literal" {
+            self.emit_route_value_literal(mut st, body)
+        }
+        elif bkind ≡ "path" {
+            self.emit_route_value_path(mut st, body)
+        }
+        elif bkind ≡ "format" {
+            st.i32_const(4)
+            self.emit_format_call(mut st, body)
+            st.op(binary.OP_I64_EXTEND_I32_S)
+        }
+        else {
+            self.set_err("wasm_unsupported_route_opener", bkind, «unsupported call route opener expression: §»(bkind))
+        }
+    }
+
+    fn emit_route_value_literal(mut FnState st, int lit_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, lit_node)
+
+        if ks.length() ≺ 2 {
+            st.i32_const(0)
+            st.i64_const(0)
+            return
+        }
+
+        let string lkind ← hir.head_sym(self.htree, ks[1])
+
+        if lkind ≡ "none" {
+            st.i32_const(0)
+            st.i64_const(0)
+            return
+        }
+
+        mut int kc ← 4
+
+        if lkind ≡ "integer" {
+            kc ← 1
+        }
+        elif lkind ≡ "float" {
+            kc ← 2
+        }
+        elif lkind ≡ "boolean" {
+            kc ← 3
+        }
+
+        st.i32_const(kc)
+        self.emit_literal(mut st, lit_node)
+        self.emit_route_opener_bits_cast(mut st, kc)
+    }
+
+    fn emit_route_value_path(mut FnState st, int path_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, path_node)
+
+        if ks.length() ≺ 2 {
+            st.i32_const(0)
+            st.i64_const(0)
+            return
+        }
+
+        let int def_id ← hir.decode_def_id(self.htree, ks[1])
+        let int lty ← st.find_local_ty_id(def_id)
+        let string ok ← when lty ≽ 0 then self.type_kind(lty) else "string"
+        let int kc ← self.route_opener_kind_code(ok, lty)
+        st.i32_const(kc)
+        self.emit_path(mut st, path_node)
+        self.emit_route_opener_bits_cast(mut st, kc)
+    }
+
+    fn infer_array_elem_kind(int arr_node) → string {
+        let list<int> ks ← hir.kids_or_empty(self.htree, arr_node)
+
+        if ks.length() ≺ 2 then return "string"
+
+        let list<int> elk ← hir.kids_or_empty(self.htree, ks[1])
+
+        if elk.length() ≺ 2 then return "string"
+
+        let list<int> eks ← hir.kids_or_empty(self.htree, elk[1])
+        let int ety ← when eks.length() ≽ 4 then hir.parse_int_atom(self.htree, eks[3]) else -1
+        return self.type_kind(ety)
+    }
+
+    fn emit_route_value_array(mut FnState st, int arr_node) → void {
+        let string ekind ← self.infer_array_elem_kind(arr_node)
+        let int opener_kind ← when ekind ≡ "int" then 6 else 5
+        st.i32_const(opener_kind)
+        let list<int> ks ← hir.kids_or_empty(self.htree, arr_node)
+        let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+        st.i32_const(self.host_kind_code(ekind))
+        st.call(self.mod.imp_array_new)
+        st.local_set(h_loc)
+
+        for range 1 ‥ ks.length() let i {
+            let list<int> elk ← hir.kids_or_empty(self.htree, ks[i])
+
+            if elk.length() ≺ 2 then continue
+
+            st.local_get(h_loc)
+            self.emit_expr(mut st, elk[1])
+
+            if ekind ≡ "string" or ekind ≡ "bool" or ekind ≡ "struct" {
+                st.op(binary.OP_I64_EXTEND_I32_S)
+            }
+
+            st.call(self.mod.imp_array_push)
+            st.op(binary.OP_DROP)
+        }
+
+        st.local_get(h_loc)
+        st.op(binary.OP_I64_EXTEND_I32_S)
+    }
+
+    fn emit_route_conversion(mut FnState st, int route_node, int target_ty) → void {
+        let list<int> rks ← hir.kids_or_empty(self.htree, route_node)
+
+        if rks.length() ≺ 2 then return
+
+        let string route_name ← hir.atom_text(self.htree, rks[1])
+        let int opener_node ← when rks.length() ≽ 3 then rks[2] else -1
+
+        # In-module @ answer handler: direct zero-overhead Wasm call.
+        let int local_idx ← self.find_answer_fn(route_name)
+
+        if local_idx ≽ 0 {
+            let FnDecl fd ← self.fn_decls[local_idx]
+
+            if fd.param_types.length() ≡ 1 and opener_node ≽ 0 and ¬hir.is_nil(self.htree, opener_node) {
+                self.emit_expr(mut st, opener_node)
+            }
+
+            st.call(fd.wasm_fn_idx)
+            return
+        }
+
+        # Host route call: push (route_text, opener_kind, opener_bits) and call typed host import.
+        self.emit_text_const(mut st, route_name)
+        self.emit_route_opener(mut st, opener_node)
+        self.emit_host_route_call(mut st, target_ty)
+    }
+
+    fn emit_host_route_call(mut FnState st, int target_ty) → void {
+        let string tk ← self.type_kind(target_ty)
+
+        if tk ≡ "void" {
+            st.call(self.mod.imp_route_call_void)
+        }
+        elif tk ≡ "int" {
+            st.call(self.mod.imp_route_call_i64)
+        }
+        elif tk ≡ "float" {
+            st.call(self.mod.imp_route_call_f64)
+        }
+        elif tk ≡ "bool" {
+            st.call(self.mod.imp_route_call_bool)
+        }
+        elif tk ≡ "string" {
+            st.call(self.mod.imp_route_call_text)
+        }
+        elif tk ≡ "array" {
+            let string ek ← self.array_elem_kind(target_ty)
+
+            if ek ≡ "string" {
+                st.call(self.mod.imp_route_call_list_text)
+            }
+            else {
+                st.call(self.mod.imp_route_call_list_i64)
+            }
+        }
+        else {
+            self.set_err("wasm_unsupported_route_result", tk, «unsupported call route result type: §»(tk))
+        }
     }
 
     fn emit_conversion_cast(mut FnState st, string sk, string tk, int target_ty) → void {
@@ -2370,6 +2769,7 @@ fn new_emitter(sexp.Tree htree, list<int> type_nodes) → WasmEmitter {
         const_defs ← [],
         const_exprs ← [],
         fn_decls ← [],
+        answer_routes ← [],
         err_issue ← "",
         err_shape ← "",
         err_msg ← ""

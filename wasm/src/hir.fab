@@ -116,6 +116,12 @@ fn decode_def_id(sexp.Tree htree, int node_id) → int {
 }
 
 @ public
+fn is_builtin_def(sexp.Tree htree, int node_id) → bool {
+    let int id ← decode_def_id(htree, node_id)
+    return id ≽ DEF_BASE_BUILTIN and id ≺ DEF_BASE_USER
+}
+
+@ public
 fn extract_type_nodes(sexp.Tree htree, int root) → list<int> {
     let int tt ← find_child_by_tag(htree, root, "type-table")
 
