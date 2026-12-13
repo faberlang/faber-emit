@@ -66,12 +66,68 @@ function formatTemplate(template, args) {
   return out;
 }
 
-export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external = null } = {}) {
+export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external = null, routes = null } = {}) {
   let instanceRef = null;
+  let routeTable = null;
   const getMemory = () => instanceRef?.exports?.memory ?? null;
   const texts = createTextStore(getMemory);
   const handles = createHandleTable();
   const displayTokens = { true: "true", false: "false", none: "none", tuple: "tuple" };
+
+  function answer(route, payload = "") {
+    const fn = instanceRef?.exports?.__faber_answer;
+    if (typeof fn !== "function") {
+      throw new Error(`wasm module exports no __faber_answer handler for route: ${route}`);
+    }
+    const rH = texts.intern(String(route));
+    const pH = texts.intern(String(payload));
+    const resH = fn(rH, pH);
+    return resH < 0 ? undefined : texts.read(resH);
+  }
+
+  function decodeRouteOpener(kind, bits) {
+    switch (kind) {
+      case 0:
+        return undefined;
+      case 1:
+        return Number(bits);
+      case 2: {
+        const buf = new ArrayBuffer(8);
+        new DataView(buf).setBigInt64(0, BigInt(bits), true);
+        return new DataView(buf).getFloat64(0, true);
+      }
+      case 3:
+        return Number(bits) !== 0;
+      case 4:
+        return texts.read(Number(bits));
+      case 5: {
+        const arr = handles.get(Number(bits));
+        return arr.items.map((x) => texts.read(Number(x)));
+      }
+      case 6: {
+        const arr = handles.get(Number(bits));
+        return arr.items.map((x) => Number(x));
+      }
+      case 7:
+      case 8:
+        return handles.get(Number(bits));
+      default:
+        return undefined;
+    }
+  }
+
+  function dispatchHostRoute(routeH, openerKind, openerBits) {
+    const route = texts.read(routeH);
+    const opener = decodeRouteOpener(openerKind, openerBits);
+    if (route === "runtime:echo") return opener;
+    const handler = routeTable && Object.prototype.hasOwnProperty.call(routeTable, route)
+      ? routeTable[route]
+      : null;
+    if (typeof handler !== "function") {
+      throw new Error(`host route not implemented: ${route}`);
+    }
+    return handler(opener, answer);
+  }
 
   function emitLine(line) {
     onDiagnostic(String(line));
@@ -397,6 +453,36 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     __faber_rt_v1_inf_text(h) {
       return texts.intern(handles.get(h).value.toString());
     },
+
+    // --- Call / Answer host routes ---
+    __faber_rt_v1_route_call_void(routeH, openerKind, openerBits) {
+      dispatchHostRoute(routeH, openerKind, openerBits);
+    },
+    __faber_rt_v1_route_call_i64(routeH, openerKind, openerBits) {
+      const res = dispatchHostRoute(routeH, openerKind, openerBits);
+      return BigInt(Math.trunc(Number(res ?? 0)));
+    },
+    __faber_rt_v1_route_call_f64(routeH, openerKind, openerBits) {
+      const res = dispatchHostRoute(routeH, openerKind, openerBits);
+      return Number(res ?? 0);
+    },
+    __faber_rt_v1_route_call_bool(routeH, openerKind, openerBits) {
+      return dispatchHostRoute(routeH, openerKind, openerBits) ? 1 : 0;
+    },
+    __faber_rt_v1_route_call_text(routeH, openerKind, openerBits) {
+      const res = dispatchHostRoute(routeH, openerKind, openerBits);
+      return texts.intern(res == null ? "" : String(res));
+    },
+    __faber_rt_v1_route_call_list_i64(routeH, openerKind, openerBits) {
+      const res = dispatchHostRoute(routeH, openerKind, openerBits);
+      const items = Array.isArray(res) ? res.map((x) => BigInt(Math.trunc(Number(x)))) : [];
+      return handles.alloc({ kind: "array", elemKind: 1, items });
+    },
+    __faber_rt_v1_route_call_list_text(routeH, openerKind, openerBits) {
+      const res = dispatchHostRoute(routeH, openerKind, openerBits);
+      const items = Array.isArray(res) ? res.map((x) => BigInt(texts.intern(String(x)))) : [];
+      return handles.alloc({ kind: "array", elemKind: 3, items });
+    },
   };
 
   // --- Aggregate (struct/class) host functions ---
@@ -431,7 +517,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
   ]);
 
   function resolveSeamImport(modName, fieldName) {
-    if (modName !== "tela" && modName !== "web") {
+    if (modName !== "tela" && modName !== "web" && modName !== "pagina") {
       return null;
     }
     if (!ALLOWED_SEAMS.has(fieldName)) {
@@ -507,7 +593,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
         fn = rtV1[desc.name] ?? null;
       } else if (desc.module === "faber_aggregate") {
         fn = resolveAggregateImport(desc.name);
-      } else if (desc.module === "tela" || desc.module === "web") {
+      } else if (desc.module === "tela" || desc.module === "web" || desc.module === "pagina") {
         fn = resolveSeamImport(desc.module, desc.name);
       } else if (desc.module === "faber_external") {
         fn = resolveExternalImport(desc.name);
@@ -526,15 +612,41 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       throw new TypeError("instantiateFaber does not accept an existing WebAssembly.Instance");
     }
     const mod = input instanceof WebAssembly.Module ? input : new WebAssembly.Module(input);
+    routeTable = typeof routes === "function" ? routes(answer) : routes;
     const importObject = buildImportsForModule(mod);
     const instance = new WebAssembly.Instance(mod, importObject);
     instanceRef = instance;
-    return { module: mod, instance, exports: instance.exports };
+    return { module: mod, instance, exports: instance.exports, answer, texts, handles };
   }
 
-  return { instantiate, texts, handles };
+  async function instantiateAsync(input) {
+    if (input instanceof WebAssembly.Instance) {
+      throw new TypeError("instantiateFaberAsync does not accept an existing WebAssembly.Instance");
+    }
+    let mod;
+    if (input instanceof WebAssembly.Module) {
+      mod = input;
+    } else if (typeof Response !== "undefined" && input instanceof Response) {
+      const bytes = await input.arrayBuffer();
+      mod = await WebAssembly.compile(bytes);
+    } else {
+      const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+      mod = await WebAssembly.compile(bytes);
+    }
+    routeTable = typeof routes === "function" ? routes(answer) : routes;
+    const importObject = buildImportsForModule(mod);
+    const instance = await WebAssembly.instantiate(mod, importObject);
+    instanceRef = instance;
+    return { module: mod, instance, exports: instance.exports, answer, texts, handles };
+  }
+
+  return { instantiate, instantiateAsync, answer, texts, handles };
 }
 
 export function instantiateFaber(input, options = {}) {
   return buildFaberHost(options).instantiate(input);
+}
+
+export function instantiateFaberAsync(input, options = {}) {
+  return buildFaberHost(options).instantiateAsync(input);
 }

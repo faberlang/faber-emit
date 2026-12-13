@@ -171,6 +171,8 @@ const int OP_I64_TRUNC_F64_S = 0xB0
 @ public
 const int OP_I64_EXTEND_I32_S = 0xAC
 @ public
+const int OP_I64_REINTERPRET_F64 = 0xBD
+@ public
 const int OP_F64_CONVERT_I64_S = 0xB9
 
 @ public

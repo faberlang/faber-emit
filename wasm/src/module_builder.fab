@@ -138,6 +138,13 @@ class WasmModule {
     mut int imp_array_last
     mut int imp_array_last_f64
     mut int imp_array_slice
+    mut int imp_route_call_void
+    mut int imp_route_call_i64
+    mut int imp_route_call_f64
+    mut int imp_route_call_bool
+    mut int imp_route_call_text
+    mut int imp_route_call_list_i64
+    mut int imp_route_call_list_text
     mut int imp_field_get_i64
     mut int imp_field_get_f64
     mut int imp_field_get_i32
@@ -250,6 +257,13 @@ class WasmModule {
         self.imp_array_last ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_last", [i32], [i64])
         self.imp_array_last_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_last_f64", [i32], [f64])
         self.imp_array_slice ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_slice", [i32, i64, i64], [i32])
+        self.imp_route_call_void ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_void", [i32, i32, i64], [])
+        self.imp_route_call_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_i64", [i32, i32, i64], [i64])
+        self.imp_route_call_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_f64", [i32, i32, i64], [f64])
+        self.imp_route_call_bool ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_bool", [i32, i32, i64], [i32])
+        self.imp_route_call_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_text", [i32, i32, i64], [i32])
+        self.imp_route_call_list_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_list_i64", [i32, i32, i64], [i32])
+        self.imp_route_call_list_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_list_text", [i32, i32, i64], [i32])
     }
 
     fn register_aggregate_imports() → void {
@@ -528,6 +542,13 @@ fn new_module() → WasmModule {
         imp_array_last ← -1,
         imp_array_last_f64 ← -1,
         imp_array_slice ← -1,
+        imp_route_call_void ← -1,
+        imp_route_call_i64 ← -1,
+        imp_route_call_f64 ← -1,
+        imp_route_call_bool ← -1,
+        imp_route_call_text ← -1,
+        imp_route_call_list_i64 ← -1,
+        imp_route_call_list_text ← -1,
         imp_field_get_i64 ← -1,
         imp_field_get_f64 ← -1,
         imp_field_get_i32 ← -1,

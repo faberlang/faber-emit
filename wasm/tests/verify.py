@@ -118,6 +118,18 @@ def test_browser_seams_and_fail_closed():
     print(r.stdout.strip())
 
 
+def test_call_answer_routes():
+    """Verify `call 'route'` and `@ answer 'route'` lowering across sync/async hosts."""
+    script = WASM_DIR / "tests" / "call_answer_host.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run([NODE, str(script)], capture_output=True, text=True, cwd=str(WASM_DIR), env=env)
+    if r.returncode != 0:
+        raise RuntimeError(f"call/answer test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 # Host rows intentionally never admitted by emit (device/memory specialized).
 HOST_ONLY_ALLOWLIST = {
     "__faber_rt_v1_f64_slice_write",
@@ -152,4 +164,5 @@ if __name__ == "__main__":
     test_fixtures_parity()
     test_refusal()
     test_browser_seams_and_fail_closed()
+    test_call_answer_routes()
     print("ALL WASM VERIFICATION TESTS PASSED!")

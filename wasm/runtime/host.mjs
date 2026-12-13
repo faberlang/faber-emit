@@ -3,9 +3,9 @@
 import fs from "node:fs";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { instantiateFaber, buildFaberHost } from "./core.mjs";
+import { instantiateFaber, instantiateFaberAsync, buildFaberHost } from "./core.mjs";
 
-export { instantiateFaber, buildFaberHost };
+export { instantiateFaber, instantiateFaberAsync, buildFaberHost };
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
