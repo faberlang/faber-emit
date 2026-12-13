@@ -515,6 +515,70 @@ class WasmEmitter {
         return false
     }
 
+    fn find_struct_by_unit_name(int uid, string name) → int {
+        for range 0 ‥ self.mod.structs.length() let i {
+            if self.mod.structs[i].unit_id ≡ uid and self.mod.structs[i].name ≡ name then return i
+        }
+
+        return -1
+    }
+
+    fn link_aliased_enum_variants(int uid, int target_unit, string ename) → void {
+        let string prefix ← «§::»(ename)
+
+        for range 0 ‥ self.units[uid].struct_aliases.length() let ai {
+            let ug.UnitStructAlias al ← self.units[uid].struct_aliases[ai]
+
+            if al.target_unit ≡ target_unit and al.struct_name.starts_with(prefix) and al.canonical_sidx ≺ 0 {
+                let int sidx ← self.find_struct_by_unit_name(target_unit, al.struct_name)
+
+                if sidx ≽ 0 {
+                    self.units[uid].struct_aliases[ai].canonical_sidx ← sidx
+                }
+            }
+        }
+    }
+
+    fn register_aliased_enum(int uid, int enum_def_id) → void {
+        let ug.UnitInfo u ← self.units[uid]
+
+        for from u.enum_aliases let al {
+            if al.local_def_id ≢ enum_def_id then continue
+
+            self.enum_units.append(uid)
+            self.enum_defs.append(enum_def_id)
+
+            if al.target_unit ≽ 0 {
+                let ug.UnitInfo tu ← self.units[al.target_unit]
+
+                for from tu.enum_items let eref {
+                    if eref.name ≡ al.enum_name {
+                        self.ensure_enum_registered(al.target_unit, eref.def_id)
+                        self.link_aliased_enum_variants(uid, al.target_unit, al.enum_name)
+                        return
+                    }
+                }
+            }
+
+            if al.variants_node ≽ 0 {
+                let int prev_unit ← self.cur_unit
+                self.select_unit(uid)
+                self.mod.register_aggregate_imports()
+                let list<int> vks ← hir.kids_or_empty(self.htree, al.variants_node)
+
+                for range 1 ‥ vks.length() let vi {
+                    self.collect_enum_variant(uid, al.enum_name, vks[vi])
+
+                    if self.has_err() then break
+                }
+
+                self.select_unit(prev_unit)
+            }
+
+            return
+        }
+    }
+
     fn ensure_enum_registered(int uid, int enum_def_id) → void {
         if enum_def_id ≺ 0 or self.has_registered_enum(uid, enum_def_id) then return
 
@@ -529,15 +593,17 @@ class WasmEmitter {
                 return
             }
         }
+
+        self.register_aliased_enum(uid, enum_def_id)
     }
 
-    fn collect_enum_variant(int uid, int vnode) → void {
+    fn collect_enum_variant(int uid, string ename, int vnode) → void {
         let list<int> vks ← hir.kids_or_empty(self.htree, vnode)
 
         if vks.length() ≺ 4 then return
 
         let int vdef ← hir.decode_def_id(self.htree, vks[1])
-        let string vname ← hir.string_atom_text(self.htree, vks[2])
+        let string vname ← «§::§»(ename, hir.string_atom_text(self.htree, vks[2]))
         let list<int> fks ← hir.kids_or_empty(self.htree, vks[3])
         mut list<string> fnames ← []
         mut list<int> ftypes ← []
@@ -569,6 +635,8 @@ class WasmEmitter {
 
         self.enum_units.append(uid)
         self.enum_defs.append(enum_def_id)
+        let list<int> pks ← hir.kids_or_empty(self.htree, payload)
+        let string ename ← when pks.length() ≽ 2 then hir.string_atom_text(self.htree, pks[1]) else ""
         let int variants_node ← hir.find_child_by_tag(self.htree, payload, "variants")
 
         if variants_node ≺ 0 then return
@@ -577,7 +645,7 @@ class WasmEmitter {
         let list<int> vks ← hir.kids_or_empty(self.htree, variants_node)
 
         for range 1 ‥ vks.length() let i {
-            self.collect_enum_variant(uid, vks[i])
+            self.collect_enum_variant(uid, ename, vks[i])
 
             if self.has_err() then return
         }
@@ -2456,7 +2524,7 @@ class WasmEmitter {
         if pks.length() ≺ 2 then return
 
         let int vdef ← hir.decode_def_id(self.htree, pks[1])
-        let int sidx ← self.mod.find_struct(self.cur_unit, vdef)
+        let int sidx ← self.resolve_struct_idx(self.cur_unit, vdef)
 
         if sidx ≺ 0 {
             self.set_err("wasm_unknown_variant", "variant", "match on unknown enum/union variant")
@@ -2495,7 +2563,7 @@ class WasmEmitter {
 
     fn emit_variant_pattern_bindings(mut FnState st, list<int> pks, int subj_loc) → void {
         let int vdef ← hir.decode_def_id(self.htree, pks[1])
-        let int sidx ← self.mod.find_struct(self.cur_unit, vdef)
+        let int sidx ← self.resolve_struct_idx(self.cur_unit, vdef)
 
         if sidx ≺ 0 then return
 
@@ -2744,7 +2812,7 @@ class WasmEmitter {
             }
         }
 
-        let int vsidx ← self.mod.find_struct(self.cur_unit, def_id)
+        let int vsidx ← self.resolve_struct_idx(self.cur_unit, def_id)
 
         if vsidx ≽ 0 {
             let mb.StructMeta sm ← self.mod.structs[vsidx]
@@ -3517,7 +3585,7 @@ class WasmEmitter {
         let list<int> aks ← hir.kids_or_empty(self.htree, ks[3])
 
         if fi ≺ 0 {
-            let int vsidx ← self.mod.find_struct(self.cur_unit, def_id)
+            let int vsidx ← self.resolve_struct_idx(self.cur_unit, def_id)
 
             if vsidx ≽ 0 {
                 self.emit_variant_call(mut st, vsidx, aks)
