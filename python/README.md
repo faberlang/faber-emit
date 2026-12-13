@@ -52,7 +52,7 @@ publication, the executable bit and cleanup of previously recorded files.
 Older clients can continue using `build` for a linked script.
 
 These examples describe the tested subset. General
-provider and device support, mounted commands, dynamic shapes, broadcasting,
+provider and device support, dynamic shapes, broadcasting,
 other numeric policies and complete diagnostic parity remain outside it.
 The NumPy reference backend is separate.
 
@@ -65,6 +65,10 @@ faber build --target clif --out-dir python/target python
 python3 python/tests/verify.py
 python3 python/tests/values.py
 ```
+
+With a producer that carries mounted command modules in the entry's CLI
+context, run `python3 python/tests/mounted.py` as well. It checks owner
+resolution, global text options and linked and multi-file execution.
 
 The test harness accepts `FABER` and `PYTHON_EMITTER` executable paths.
 It uses a temporary `pyprobe` target to exercise compiler package transport.
