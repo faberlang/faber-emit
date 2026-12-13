@@ -12,8 +12,13 @@ import from "./hir"
 
 import from "./module_builder" let mb
 
+import from "./package" let pkg
+
+import from "./units" let ug
+
 @ public
 class FnDecl {
+    let int unit_id
     let int def_id
     let string name
     let list<int> param_defs
@@ -21,9 +26,19 @@ class FnDecl {
     let list<int> param_ty_ids
     let int ret_wasm_type
     let int ret_ty_id
+    let string ret_kind
     let int body_node
     let int type_idx
     let int wasm_fn_idx
+    let bool is_exported
+}
+
+@ public
+class ConstDecl {
+    let int unit_id
+    let int def_id
+    let string name
+    let int expr_node
 }
 
 @ public
@@ -117,17 +132,34 @@ class AnswerRoute {
 
 @ public
 class WasmEmitter {
-    let sexp.Tree htree
-    let list<int> type_nodes
+    let list<sexp.Tree> trees
+    mut list<ug.UnitInfo> units
+    mut int cur_unit
+    mut sexp.Tree htree
+    mut list<int> type_nodes
     mut mb.WasmModule mod
-    mut list<int> console_defs
-    mut list<int> const_defs
-    mut list<int> const_exprs
+    mut list<ConstDecl> const_decls
     mut list<FnDecl> fn_decls
     mut list<AnswerRoute> answer_routes
+    mut list<int> wl_units
+    mut list<int> wl_nodes
     mut string err_issue
     mut string err_shape
     mut string err_msg
+
+    fn select_unit(int uid) → void {
+        self.cur_unit ← uid
+        let ug.UnitInfo info ← self.units[uid]
+        self.htree ← self.trees[info.tree_idx]
+        self.type_nodes ← info.type_nodes
+    }
+
+    fn push_work(int uid, int node) → void {
+        if node ≽ 0 and ¬hir.is_nil(self.trees[self.units[uid].tree_idx], node) {
+            self.wl_units.append(uid)
+            self.wl_nodes.append(node)
+        }
+    }
 
     fn has_err() → bool {
         return self.err_issue.length() ≻ 0
@@ -325,58 +357,421 @@ class WasmEmitter {
     }
 
     fn is_console_def(int def_id) → bool {
-        for from self.console_defs let d {
+        let ug.UnitInfo u ← self.units[self.cur_unit]
+
+        for from u.console_defs let d {
             if d ≡ def_id then return true
         }
 
         return false
     }
 
-    fn find_const_expr(int def_id) → int {
-        for range 0 ‥ self.const_defs.length() let i {
-            if self.const_defs[i] ≡ def_id then return self.const_exprs[i]
+    fn find_ns_target(int uid, int def_id) → int {
+        let ug.UnitInfo u ← self.units[uid]
+
+        for from u.ns_imports let ns {
+            if ns.local_def_id ≡ def_id then return ns.target_unit
         }
 
         return -1
     }
 
-    fn find_fn_by_def(int def_id) → int {
+    fn find_sel_import_idx(int uid, int def_id) → int {
+        let ug.UnitInfo u ← self.units[uid]
+
+        for range 0 ‥ u.sel_imports.length() let i {
+            if u.sel_imports[i].local_def_id ≡ def_id then return i
+        }
+
+        return -1
+    }
+
+    fn find_const(int uid, int def_id) → int {
+        for range 0 ‥ self.const_decls.length() let i {
+            if self.const_decls[i].unit_id ≡ uid and self.const_decls[i].def_id ≡ def_id then return i
+        }
+
+        return -1
+    }
+
+    fn find_const_by_name(int uid, string name) → int {
+        for range 0 ‥ self.const_decls.length() let i {
+            if self.const_decls[i].unit_id ≡ uid and self.const_decls[i].name ≡ name then return i
+        }
+
+        return -1
+    }
+
+    fn find_fn(int uid, int def_id) → int {
         for range 0 ‥ self.fn_decls.length() let i {
-            if self.fn_decls[i].def_id ≡ def_id then return i
+            if self.fn_decls[i].unit_id ≡ uid and self.fn_decls[i].def_id ≡ def_id then return i
         }
 
         return -1
     }
 
-    fn emit_artifact(int root) → list<int> {
-        let int mod_node ← hir.find_child_by_tag(self.htree, root, "module")
-
-        if mod_node ≺ 0 {
-            self.set_err("wasm_missing_module", "artifact", "missing (module ...) section in HIR")
-            return []
+    fn find_fn_by_name(int uid, string name) → int {
+        for range 0 ‥ self.fn_decls.length() let i {
+            if self.fn_decls[i].unit_id ≡ uid and self.fn_decls[i].name ≡ name then return i
         }
 
-        let list<int> mod_kids ← hir.kids_or_empty(self.htree, mod_node)
+        return -1
+    }
 
-        if mod_kids.length() ≺ 3 {
-            self.set_err("wasm_malformed_module", "module", "malformed (module ...) section")
-            return []
+    fn resolve_struct_idx(int uid, int local_def_id) → int {
+        if local_def_id ≺ 0 then return -1
+
+        let int direct ← self.mod.find_struct(uid, local_def_id)
+
+        if direct ≽ 0 then return direct
+
+        let ug.UnitInfo u ← self.units[uid]
+
+        for from u.struct_aliases let al {
+            if al.local_def_id ≡ local_def_id and al.canonical_sidx ≽ 0 then return al.canonical_sidx
         }
 
-        self.mod.register_core_imports()
-        let int items_node ← mod_kids[1]
-        let int entry_node ← mod_kids[2]
-        self.collect_items(items_node)
+        return -1
+    }
 
-        if self.has_err() then return []
+    fn ensure_struct_registered(int uid, int local_def_id) → int {
+        if local_def_id ≺ 0 then return -1
 
-        # Assign final Wasm function indices after all imports are registered.
+        let int existing ← self.resolve_struct_idx(uid, local_def_id)
+
+        if existing ≽ 0 then return existing
+
+        let ug.UnitInfo u ← self.units[uid]
+
+        for from u.struct_items let ref {
+            if ref.def_id ≡ local_def_id {
+                return self.register_local_struct(uid, ref.def_id, ref.payload_node)
+            }
+        }
+
+        return self.register_aliased_struct(uid, local_def_id)
+    }
+
+    fn register_local_struct(int uid, int def_id, int payload) → int {
+        let int prev_unit ← self.cur_unit
+        self.select_unit(uid)
+        self.mod.register_aggregate_imports()
+        let int sidx ← self.collect_struct(uid, def_id, payload)
+        self.select_unit(prev_unit)
+        return sidx
+    }
+
+    fn register_aliased_struct(int uid, int local_def_id) → int {
+        let ug.UnitInfo u ← self.units[uid]
+
+        for range 0 ‥ u.struct_aliases.length() let ai {
+            let ug.UnitStructAlias al ← u.struct_aliases[ai]
+
+            if al.local_def_id ≢ local_def_id then continue
+
+            mut int sidx ← -1
+
+            if al.target_unit ≽ 0 {
+                let ug.UnitInfo tu ← self.units[al.target_unit]
+
+                for from tu.struct_items let sref {
+                    if sref.name ≡ al.struct_name {
+                        sidx ← self.ensure_struct_registered(al.target_unit, sref.def_id)
+                        break
+                    }
+                }
+            }
+
+            if sidx ≺ 0 and al.fields_node ≽ 0 {
+                let int prev_unit ← self.cur_unit
+                self.select_unit(uid)
+                self.mod.register_aggregate_imports()
+                sidx ← self.collect_interface_struct(uid, local_def_id, al.struct_name, al.fields_node)
+                self.select_unit(prev_unit)
+            }
+
+            if sidx ≽ 0 {
+                self.units[uid].struct_aliases[ai].canonical_sidx ← sidx
+            }
+
+            return sidx
+        }
+
+        return -1
+    }
+
+    fn ensure_type_structs(int ty_id) → void {
+        if ty_id ≺ 0 then return
+
+        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+
+        if nid ≺ 0 then return
+
+        let string head ← hir.head_sym(self.htree, nid)
+        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+
+        switch head {
+            case "struct" {
+                if ks.length() ≽ 2 {
+                    let int ? ← self.ensure_struct_registered(self.cur_unit, hir.decode_def_id(self.htree, ks[1]))
+                }
+            }
+            case "array", "set", "option" {
+                if ks.length() ≽ 2 then self.ensure_type_structs(hir.parse_int_atom(self.htree, ks[1]))
+            }
+            case "map" {
+                if ks.length() ≽ 3 {
+                    self.ensure_type_structs(hir.parse_int_atom(self.htree, ks[1]))
+                    self.ensure_type_structs(hir.parse_int_atom(self.htree, ks[2]))
+                }
+            }
+            case "union" {
+                for range 1 ‥ ks.length() let i {
+                    self.ensure_type_structs(hir.parse_int_atom(self.htree, ks[i]))
+                }
+            }
+            default {}
+        }
+    }
+
+    fn ensure_fn_in_unit(int target_uid, int fn_def_id) → bool {
+        if target_uid ≺ 0 then return false
+
+        if self.find_fn(target_uid, fn_def_id) ≽ 0 then return true
+
+        let ug.UnitInfo u ← self.units[target_uid]
+
+        for from u.fn_items let ref {
+            if ref.def_id ≡ fn_def_id {
+                let int prev_unit ← self.cur_unit
+                self.select_unit(target_uid)
+                self.collect_function_item(ref.def_id, ref.annots_node, ref.payload_node, target_uid ≡ 0)
+                self.select_unit(prev_unit)
+                return true
+            }
+        }
+
+        return false
+    }
+
+    fn ensure_fn_by_name(int target_uid, string name) → bool {
+        if target_uid ≺ 0 then return false
+
+        if self.find_fn_by_name(target_uid, name) ≽ 0 then return true
+
+        let ug.UnitInfo u ← self.units[target_uid]
+
+        for from u.fn_items let ref {
+            if ref.name ≡ name then return self.ensure_fn_in_unit(target_uid, ref.def_id)
+        }
+
+        return false
+    }
+
+    fn ensure_fn_by_local_or_sel(int uid, int def_id) → void {
+        if self.ensure_fn_in_unit(uid, def_id) then return
+
+        let int sidx ← self.find_sel_import_idx(uid, def_id)
+
+        if sidx ≽ 0 {
+            let ug.UnitImportSel sel ← self.units[uid].sel_imports[sidx]
+            let bool ? ← self.ensure_fn_by_name(sel.target_unit, sel.exported_name)
+        }
+    }
+
+    fn ensure_const_in_unit(int target_uid, int const_def_id) → bool {
+        if target_uid ≺ 0 then return false
+
+        if self.find_const(target_uid, const_def_id) ≽ 0 then return true
+
+        let ug.UnitInfo u ← self.units[target_uid]
+
+        for from u.const_items let ref {
+            if ref.def_id ≡ const_def_id {
+                let int prev_unit ← self.cur_unit
+                self.select_unit(target_uid)
+                self.collect_constant(target_uid, ref.def_id, ref.name, ref.payload_node)
+                self.select_unit(prev_unit)
+                return true
+            }
+        }
+
+        return false
+    }
+
+    fn ensure_const_by_name(int target_uid, string name) → bool {
+        if target_uid ≺ 0 then return false
+
+        if self.find_const_by_name(target_uid, name) ≽ 0 then return true
+
+        let ug.UnitInfo u ← self.units[target_uid]
+
+        for from u.const_items let ref {
+            if ref.name ≡ name then return self.ensure_const_in_unit(target_uid, ref.def_id)
+        }
+
+        return false
+    }
+
+    fn ensure_const_by_local_or_sel(int uid, int def_id) → void {
+        if self.ensure_const_in_unit(uid, def_id) then return
+
+        let int sidx ← self.find_sel_import_idx(uid, def_id)
+
+        if sidx ≽ 0 {
+            let ug.UnitImportSel sel ← self.units[uid].sel_imports[sidx]
+            let bool ? ← self.ensure_const_by_name(sel.target_unit, sel.exported_name)
+        }
+    }
+
+    fn collect_local_answer_handlers() → void {
+        for range 1 ‥ self.units.length() let uid {
+            if ¬self.units[uid].is_local_module then continue
+
+            self.select_unit(uid)
+
+            for from self.units[uid].fn_items let ref {
+                let string route ← self.extract_ad_route(ref.annots_node)
+
+                if route.length() ≻ 0 {
+                    let bool ? ← self.ensure_fn_in_unit(uid, ref.def_id)
+
+                    if self.has_err() then return
+                }
+            }
+        }
+    }
+
+    fn run_reachability() → void {
+        mut int wi ← 0
+
+        for ∞ while wi ≺ self.wl_nodes.length() {
+            if self.has_err() then return
+
+            let int uid ← self.wl_units[wi]
+            let int node ← self.wl_nodes[wi]
+            wi ← wi + 1
+            self.select_unit(uid)
+            self.scan_reachable(node)
+        }
+    }
+
+    fn is_skipped_scan_tag(string tag) → bool {
+        switch tag {
+            case "span", "literal", "discipline", "end", "store", "types" { return true }
+            default { return false }
+        }
+    }
+
+    fn scan_children(list<int> ks) → void {
+        for range 1 ‥ ks.length() let i {
+            self.scan_reachable(ks[i])
+        }
+    }
+
+    fn scan_reachable(int nid) → void {
+        if self.has_err() or nid ≺ 0 or ¬sexp.is_list(self.htree, nid) then return
+
+        let string tag ← hir.head_sym(self.htree, nid)
+
+        if self.is_skipped_scan_tag(tag) then return
+
+        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+
+        switch tag {
+            case "expression", "local" {
+                if ks.length() ≽ 5 {
+                    self.ensure_type_structs(hir.parse_int_atom(self.htree, ks[3]))
+                    self.scan_reachable(ks[4])
+                }
+            }
+            case "ascribe" {
+                if ks.length() ≽ 4 {
+                    self.ensure_type_structs(hir.parse_int_atom(self.htree, ks[2]))
+                    self.scan_reachable(ks[3])
+                }
+            }
+            case "call" {
+                if ks.length() ≽ 4 {
+                    self.scan_call_target(ks[1])
+                    self.scan_reachable(ks[3])
+                }
+            }
+            case "method-call" {
+                if ks.length() ≽ 5 {
+                    self.scan_ns_method_target(ks[1], hir.atom_text(self.htree, ks[2]))
+                    self.scan_reachable(ks[1])
+                    self.scan_reachable(ks[4])
+                }
+            }
+            case "field" {
+                if ks.length() ≽ 3 {
+                    self.scan_ns_field_target(ks[1], hir.atom_text(self.htree, ks[2]))
+                    self.scan_reachable(ks[1])
+                }
+            }
+            case "path" {
+                if ks.length() ≽ 2 {
+                    self.ensure_const_by_local_or_sel(self.cur_unit, hir.decode_def_id(self.htree, ks[1]))
+                }
+            }
+            default { self.scan_children(ks) }
+        }
+    }
+
+    fn scan_call_target(int callee_expr) → void {
+        let list<int> cks ← hir.kids_or_empty(self.htree, callee_expr)
+
+        if cks.length() ≺ 5 or hir.head_sym(self.htree, cks[4]) ≢ "path" then return
+
+        let list<int> pks ← hir.kids_or_empty(self.htree, cks[4])
+
+        if pks.length() ≺ 2 then return
+
+        self.ensure_fn_by_local_or_sel(self.cur_unit, hir.decode_def_id(self.htree, pks[1]))
+    }
+
+    fn scan_ns_method_target(int recv_expr, string mname) → void {
+        let list<int> rks ← hir.kids_or_empty(self.htree, recv_expr)
+
+        if rks.length() ≺ 5 or hir.head_sym(self.htree, rks[4]) ≢ "path" then return
+
+        let list<int> pks ← hir.kids_or_empty(self.htree, rks[4])
+
+        if pks.length() ≺ 2 then return
+
+        let int rdef ← hir.decode_def_id(self.htree, pks[1])
+        let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
+
+        if target_uid ≽ 0 {
+            let bool ? ← self.ensure_fn_by_name(target_uid, mname)
+        }
+    }
+
+    fn scan_ns_field_target(int recv_expr, string fname) → void {
+        let list<int> rks ← hir.kids_or_empty(self.htree, recv_expr)
+
+        if rks.length() ≺ 5 or hir.head_sym(self.htree, rks[4]) ≢ "path" then return
+
+        let list<int> pks ← hir.kids_or_empty(self.htree, rks[4])
+
+        if pks.length() ≺ 2 then return
+
+        let int rdef ← hir.decode_def_id(self.htree, pks[1])
+        let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
+
+        if target_uid ≽ 0 {
+            let bool ? ← self.ensure_const_by_name(target_uid, fname)
+        }
+    }
+
+    fn assign_final_fn_indices() → void {
         let int base_idx ← self.mod.imports.length()
 
         for range 0 ‥ self.fn_decls.length() let i {
             let FnDecl fd ← self.fn_decls[i]
-            let int fidx ← base_idx + i
             self.fn_decls[i] ← FnDecl {
+                unit_id ← fd.unit_id,
                 def_id ← fd.def_id,
                 name ← fd.name,
                 param_defs ← fd.param_defs,
@@ -384,36 +779,75 @@ class WasmEmitter {
                 param_ty_ids ← fd.param_ty_ids,
                 ret_wasm_type ← fd.ret_wasm_type,
                 ret_ty_id ← fd.ret_ty_id,
+                ret_kind ← fd.ret_kind,
                 body_node ← fd.body_node,
                 type_idx ← fd.type_idx,
-                wasm_fn_idx ← fidx
+                wasm_fn_idx ← base_idx + i,
+                is_exported ← fd.is_exported
             }
         }
+    }
 
+    fn emit_all_bodies(int entry_node) → void {
         for range 0 ‥ self.fn_decls.length() let i {
             self.emit_function_decl(self.fn_decls[i])
 
-            if self.has_err() then return []
+            if self.has_err() then return
         }
+
+        self.select_unit(0)
 
         if ¬hir.is_nil(self.htree, entry_node) {
             self.emit_entry_block(entry_node)
 
-            if self.has_err() then return []
+            if self.has_err() then return
         }
 
         if self.answer_routes.length() ≻ 0 {
             self.emit_answer_dispatcher()
-
-            if self.has_err() then return []
         }
+    }
+
+    fn emit_package() → list<int> {
+        self.select_unit(0)
+        let ug.UnitInfo u0 ← self.units[0]
+
+        if u0.mod_node ≺ 0 {
+            self.set_err("wasm_missing_module", "artifact", "missing (module ...) section in HIR")
+            return []
+        }
+
+        let list<int> mod_kids ← hir.kids_or_empty(self.htree, u0.mod_node)
+
+        if mod_kids.length() ≺ 3 {
+            self.set_err("wasm_malformed_module", "module", "malformed (module ...) section")
+            return []
+        }
+
+        self.mod.register_core_imports()
+        self.collect_items(u0.items_node)
+
+        if self.has_err() then return []
+
+        self.collect_local_answer_handlers()
+
+        if self.has_err() then return []
+
+        self.push_work(0, u0.entry_node)
+        self.run_reachability()
+
+        if self.has_err() then return []
+
+        self.assign_final_fn_indices()
+        self.emit_all_bodies(u0.entry_node)
+
+        if self.has_err() then return []
 
         return self.mod.assemble_wasm()
     }
 
     fn collect_items(int items_node) → void {
         let list<int> iks ← hir.kids_or_empty(self.htree, items_node)
-        mut bool has_structs ← false
 
         for range 1 ‥ iks.length() let i {
             let int item ← iks[i]
@@ -434,21 +868,19 @@ class WasmEmitter {
             if self.is_skipped_builtin_item(ks[2], kind) then continue
 
             if kind ≡ "import" {
-                self.collect_import(payload)
+                continue
             }
             elif kind ≡ "constant" {
-                self.collect_constant(def_id, payload)
+                let list<int> pks ← hir.kids_or_empty(self.htree, payload)
+                let string cname ← when pks.length() ≽ 2 then hir.string_atom_text(self.htree, pks[1]) else ""
+                self.collect_constant(self.cur_unit, def_id, cname, payload)
             }
             elif kind ≡ "struct" {
-                if ¬has_structs {
-                    self.mod.register_aggregate_imports()
-                    has_structs ← true
-                }
-
-                self.collect_struct(def_id, payload)
+                self.mod.register_aggregate_imports()
+                let int ? ← self.collect_struct(self.cur_unit, def_id, payload)
             }
             elif kind ≡ "function" {
-                self.collect_function_item(def_id, annots, payload)
+                self.collect_function_item(def_id, annots, payload, true)
             }
             else {
                 self.set_err("wasm_unsupported_item", kind, «unsupported top-level item kind: §»(kind))
@@ -459,9 +891,9 @@ class WasmEmitter {
         }
     }
 
-    fn collect_function_item(int def_id, int annots, int payload) → void {
+    fn collect_function_item(int def_id, int annots, int payload, bool is_exported) → void {
         let int fn_idx ← self.fn_decls.length()
-        self.collect_function(def_id, payload)
+        self.collect_function(def_id, payload, is_exported)
         let string answer_route ← self.extract_ad_route(annots)
 
         if answer_route.length() ≻ 0 and fn_idx ≺ self.fn_decls.length() {
@@ -559,7 +991,7 @@ class WasmEmitter {
             }
 
             st.call(fd.wasm_fn_idx)
-            let string rk ← self.type_kind(fd.ret_ty_id)
+            let string rk ← fd.ret_kind
 
             if rk ≡ "string" {
                 st.op(binary.OP_RETURN)
@@ -589,44 +1021,36 @@ class WasmEmitter {
         self.mod.add_export("__faber_answer", binary.KIND_FUNC, fidx)
     }
 
-    fn collect_import(int payload) → void {
+    fn collect_constant(int uid, int def_id, string name, int payload) → void {
         let list<int> ks ← hir.kids_or_empty(self.htree, payload)
 
         if ks.length() ≺ 4 then return
 
-        let string path ← hir.atom_text(self.htree, ks[1])
+        if self.find_const(uid, def_id) ≽ 0 then return
 
-        if path ≡ "norma:console" {
-            let list<int> iks ← hir.kids_or_empty(self.htree, ks[3])
-
-            for range 1 ‥ iks.length() let i {
-                let list<int> entry ← hir.kids_or_empty(self.htree, iks[i])
-
-                if entry.length() ≽ 2 {
-                    self.console_defs.append(hir.decode_def_id(self.htree, entry[1]))
-                }
-            }
-        }
+        self.const_decls.append(ConstDecl {
+            unit_id ← uid,
+            def_id ← def_id,
+            name ← name,
+            expr_node ← ks[3]
+        })
+        self.push_work(uid, ks[3])
     }
 
-    fn collect_constant(int def_id, int payload) → void {
+    fn collect_struct(int uid, int def_id, int payload) → int {
+        let int existing ← self.mod.find_struct(uid, def_id)
+
+        if existing ≽ 0 then return existing
+
         let list<int> ks ← hir.kids_or_empty(self.htree, payload)
 
-        if ks.length() ≺ 4 then return
-
-        self.const_defs.append(def_id)
-        self.const_exprs.append(ks[3])
-    }
-
-    fn collect_struct(int def_id, int payload) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, payload)
-
-        if ks.length() ≺ 4 then return
+        if ks.length() ≺ 4 then return -1
 
         let string name ← hir.atom_text(self.htree, ks[1])
         let list<int> fks ← hir.kids_or_empty(self.htree, ks[3])
         mut list<string> fnames ← []
         mut list<int> ftypes ← []
+        mut list<int> fty_ids ← []
 
         for range 1 ‥ fks.length() let i {
             let list<int> fk ← hir.kids_or_empty(self.htree, fks[i])
@@ -635,16 +1059,52 @@ class WasmEmitter {
 
             let int fty_id ← hir.parse_int_atom(self.htree, fk[3])
 
-            if self.refuse_unsupported_kind(self.type_kind(fty_id), «struct field ty §»(fty_id)) then return
+            if self.refuse_unsupported_kind(self.type_kind(fty_id), «struct field ty §»(fty_id)) then return -1
 
             fnames.append(hir.atom_text(self.htree, fk[2]))
             ftypes.append(self.wasm_val_type(fty_id))
+            fty_ids.append(fty_id)
         }
 
-        self.mod.register_struct(def_id, name, fnames, ftypes)
+        let int sidx ← self.mod.register_struct(uid, def_id, name, fnames, ftypes)
+
+        for from fty_ids let fty_id {
+            self.ensure_type_structs(fty_id)
+        }
+
+        return sidx
     }
 
-    fn collect_function(int def_id, int payload) → void {
+    fn collect_interface_struct(int uid, int def_id, string name, int fields_node) → int {
+        let list<int> fks ← hir.kids_or_empty(self.htree, fields_node)
+        mut list<string> fnames ← []
+        mut list<int> ftypes ← []
+        mut list<int> fty_ids ← []
+
+        for range 1 ‥ fks.length() let i {
+            let list<int> fk ← hir.kids_or_empty(self.htree, fks[i])
+
+            if fk.length() ≺ 3 then continue
+
+            let int fty_id ← hir.parse_int_atom(self.htree, fk[2])
+
+            if self.refuse_unsupported_kind(self.type_kind(fty_id), «struct field ty §»(fty_id)) then return -1
+
+            fnames.append(hir.string_atom_text(self.htree, fk[1]))
+            ftypes.append(self.wasm_val_type(fty_id))
+            fty_ids.append(fty_id)
+        }
+
+        let int sidx ← self.mod.register_struct(uid, def_id, name, fnames, ftypes)
+
+        for from fty_ids let fty_id {
+            self.ensure_type_structs(fty_id)
+        }
+
+        return sidx
+    }
+
+    fn collect_function(int def_id, int payload, bool is_exported) → void {
         let list<int> ks ← hir.kids_or_empty(self.htree, payload)
 
         if ks.length() ≺ 9 {
@@ -674,15 +1134,18 @@ class WasmEmitter {
 
             if self.refuse_unsupported_kind(self.type_kind(pty_id), «param ty §»(pty_id)) then return
 
+            self.ensure_type_structs(pty_id)
             pdefs.append(hir.decode_def_id(self.htree, pk[1]))
             ptypes.append(self.wasm_val_type(pty_id))
             pty_ids.append(pty_id)
         }
 
         let int ret_ty_id ← hir.parse_int_atom(self.htree, ks[5])
+        let string ret_kind ← self.type_kind(ret_ty_id)
 
-        if self.refuse_unsupported_kind(self.type_kind(ret_ty_id), «return ty §»(ret_ty_id)) then return
+        if self.refuse_unsupported_kind(ret_kind, «return ty §»(ret_ty_id)) then return
 
+        self.ensure_type_structs(ret_ty_id)
         let int ret_wty ← self.wasm_val_type(ret_ty_id)
         mut list<int> results ← []
 
@@ -692,6 +1155,7 @@ class WasmEmitter {
 
         let int tidx ← self.mod.add_type(ptypes, results)
         self.fn_decls.append(FnDecl {
+            unit_id ← self.cur_unit,
             def_id ← def_id,
             name ← name,
             param_defs ← pdefs,
@@ -699,13 +1163,17 @@ class WasmEmitter {
             param_ty_ids ← pty_ids,
             ret_wasm_type ← ret_wty,
             ret_ty_id ← ret_ty_id,
+            ret_kind ← ret_kind,
             body_node ← ks[7],
             type_idx ← tidx,
-            wasm_fn_idx ← -1
+            wasm_fn_idx ← -1,
+            is_exported ← is_exported
         })
+        self.push_work(self.cur_unit, ks[7])
     }
 
     fn emit_function_decl(FnDecl fd) → void {
+        self.select_unit(fd.unit_id)
         mut FnState st ← FnState {
             code ← [],
             extra_locals ← [],
@@ -738,10 +1206,14 @@ class WasmEmitter {
         }
 
         let int fidx ← self.mod.add_func(fd.type_idx, st.extra_locals, st.code)
-        self.mod.add_export(fd.name, binary.KIND_FUNC, fidx)
+
+        if fd.is_exported {
+            self.mod.add_export(fd.name, binary.KIND_FUNC, fidx)
+        }
     }
 
     fn emit_entry_block(int block_node) → void {
+        self.select_unit(0)
         let int tidx ← self.mod.add_type([], [])
         mut FnState st ← FnState {
             code ← [],
@@ -1337,7 +1809,7 @@ class WasmEmitter {
         let list<int> oks ← hir.kids_or_empty(self.htree, fks[1])
         let int obj_ty ← hir.parse_int_atom(self.htree, oks[3])
         let string fname ← hir.atom_text(self.htree, fks[2])
-        let int sidx ← self.mod.find_struct_by_def(self.struct_def_of_type(obj_ty))
+        let int sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(obj_ty))
 
         if sidx ≺ 0 {
             self.set_err("wasm_unknown_struct", "field-assign", "field assignment on unknown struct")
@@ -1574,6 +2046,14 @@ class WasmEmitter {
         st.call(self.mod.imp_text_from_mem)
     }
 
+    fn emit_const_decl(mut FnState st, int cidx) → void {
+        let ConstDecl cd ← self.const_decls[cidx]
+        let int prev_unit ← self.cur_unit
+        self.select_unit(cd.unit_id)
+        self.emit_expr(mut st, cd.expr_node)
+        self.select_unit(prev_unit)
+    }
+
     fn emit_path(mut FnState st, int path_node) → void {
         let list<int> ks ← hir.kids_or_empty(self.htree, path_node)
 
@@ -1587,11 +2067,23 @@ class WasmEmitter {
             return
         }
 
-        let int cexpr ← self.find_const_expr(def_id)
+        let int cidx ← self.find_const(self.cur_unit, def_id)
 
-        if cexpr ≽ 0 {
-            self.emit_expr(mut st, cexpr)
+        if cidx ≽ 0 {
+            self.emit_const_decl(mut st, cidx)
             return
+        }
+
+        let int sidx ← self.find_sel_import_idx(self.cur_unit, def_id)
+
+        if sidx ≽ 0 {
+            let ug.UnitImportSel sel ← self.units[self.cur_unit].sel_imports[sidx]
+            let int rcidx ← self.find_const_by_name(sel.target_unit, sel.exported_name)
+
+            if rcidx ≽ 0 {
+                self.emit_const_decl(mut st, rcidx)
+                return
+            }
         }
 
         self.set_err("wasm_unknown_path", "path", "unresolved identifier path in expression")
@@ -2101,6 +2593,33 @@ class WasmEmitter {
         st.op(binary.OP_I64_EXTEND_I32_S)
     }
 
+    fn emit_direct_answer_opener(mut FnState st, int opener_node) → void {
+        let list<int> oks ← hir.kids_or_empty(self.htree, opener_node)
+        let int oty ← when oks.length() ≽ 4 then hir.parse_int_atom(self.htree, oks[3]) else -1
+
+        if oks.length() ≽ 5 and self.type_kind(oty) ≡ "unsupported" {
+            let int body ← oks[4]
+            let string bkind ← hir.head_sym(self.htree, body)
+
+            if bkind ≡ "literal" {
+                self.emit_literal(mut st, body)
+                return
+            }
+
+            if bkind ≡ "path" {
+                self.emit_path(mut st, body)
+                return
+            }
+
+            if bkind ≡ "format-call" {
+                self.emit_format_call(mut st, body)
+                return
+            }
+        }
+
+        self.emit_expr(mut st, opener_node)
+    }
+
     fn emit_route_conversion(mut FnState st, int route_node, int target_ty) → void {
         let list<int> rks ← hir.kids_or_empty(self.htree, route_node)
 
@@ -2116,7 +2635,7 @@ class WasmEmitter {
             let FnDecl fd ← self.fn_decls[local_idx]
 
             if fd.param_types.length() ≡ 1 and opener_node ≽ 0 and ¬hir.is_nil(self.htree, opener_node) {
-                self.emit_expr(mut st, opener_node)
+                self.emit_direct_answer_opener(mut st, opener_node)
             }
 
             st.call(fd.wasm_fn_idx)
@@ -2227,7 +2746,16 @@ class WasmEmitter {
 
         let list<int> pks ← hir.kids_or_empty(self.htree, cks[4])
         let int def_id ← hir.decode_def_id(self.htree, pks[1])
-        let int fi ← self.find_fn_by_def(def_id)
+        mut int fi ← self.find_fn(self.cur_unit, def_id)
+
+        if fi ≺ 0 {
+            let int sidx ← self.find_sel_import_idx(self.cur_unit, def_id)
+
+            if sidx ≽ 0 {
+                let ug.UnitImportSel sel ← self.units[self.cur_unit].sel_imports[sidx]
+                fi ← self.find_fn_by_name(sel.target_unit, sel.exported_name)
+            }
+        }
 
         if fi ≺ 0 {
             self.set_err("wasm_unknown_callee", "call", "call to unresolved function")
@@ -2257,13 +2785,20 @@ class WasmEmitter {
         let list<int> aks ← hir.kids_or_empty(self.htree, ks[4])
         let list<int> rks ← hir.kids_or_empty(self.htree, recv)
 
-        # Check for console.* calls
+        # Check for console.* and namespace module.* calls
         if rks.length() ≽ 5 and hir.head_sym(self.htree, rks[4]) ≡ "path" {
             let list<int> pks ← hir.kids_or_empty(self.htree, rks[4])
             let int rdef ← hir.decode_def_id(self.htree, pks[1])
 
             if self.is_console_def(rdef) {
                 self.emit_console_call(mut st, mname, aks)
+                return
+            }
+
+            let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
+
+            if target_uid ≽ 0 {
+                self.emit_ns_call(mut st, target_uid, mname, aks)
                 return
             }
         }
@@ -2292,6 +2827,25 @@ class WasmEmitter {
         }
 
         self.set_err("wasm_unsupported_method", mname, «unsupported method '§' on §»(mname, rkind))
+    }
+
+    fn emit_ns_call(mut FnState st, int target_uid, string mname, list<int> aks) → void {
+        let int fi ← self.find_fn_by_name(target_uid, mname)
+
+        if fi ≺ 0 {
+            self.set_err("wasm_unknown_callee", mname, «unresolved imported function: §»(mname))
+            return
+        }
+
+        for range 1 ‥ aks.length() let i {
+            let list<int> arg ← hir.kids_or_empty(self.htree, aks[i])
+
+            if arg.length() ≽ 5 {
+                self.emit_expr(mut st, arg[4])
+            }
+        }
+
+        st.call(self.fn_decls[fi].wasm_fn_idx)
     }
 
     fn emit_console_call(mut FnState st, string mname, list<int> aks) → void {
@@ -2552,7 +3106,7 @@ class WasmEmitter {
         if ks.length() ≺ 4 then return
 
         let int ty_id ← hir.parse_int_atom(self.htree, ks[2])
-        let int sidx ← self.mod.find_struct_by_def(self.struct_def_of_type(ty_id))
+        let int sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(ty_id))
 
         if sidx ≺ 0 {
             self.set_err("wasm_unsupported_ascribe", "ascribe", "ascribe on non-struct type is not supported")
@@ -2601,9 +3155,28 @@ class WasmEmitter {
         if ks.length() ≺ 3 then return
 
         let list<int> oks ← hir.kids_or_empty(self.htree, ks[1])
-        let int obj_ty ← when oks.length() ≽ 4 then hir.parse_int_atom(self.htree, oks[3]) else -1
         let string fname ← hir.atom_text(self.htree, ks[2])
-        let int sidx ← self.mod.find_struct_by_def(self.struct_def_of_type(obj_ty))
+
+        if oks.length() ≽ 5 and hir.head_sym(self.htree, oks[4]) ≡ "path" {
+            let list<int> pks ← hir.kids_or_empty(self.htree, oks[4])
+            let int rdef ← hir.decode_def_id(self.htree, pks[1])
+            let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
+
+            if target_uid ≽ 0 {
+                let int cidx ← self.find_const_by_name(target_uid, fname)
+
+                if cidx ≽ 0 {
+                    self.emit_const_decl(mut st, cidx)
+                    return
+                }
+
+                self.set_err("wasm_unknown_path", fname, «unresolved imported constant: §»(fname))
+                return
+            }
+        }
+
+        let int obj_ty ← when oks.length() ≽ 4 then hir.parse_int_atom(self.htree, oks[3]) else -1
+        let int sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(obj_ty))
 
         if sidx ≺ 0 {
             self.set_err("wasm_unknown_struct", "field", "field access on unknown struct")
@@ -2912,16 +3485,21 @@ fn find_string_idx(list<string> items, string target) → int {
 }
 
 @ public
-fn new_emitter(sexp.Tree htree, list<int> type_nodes) → WasmEmitter {
+fn new_package_emitter(pkg.LoadedPackage loaded) → WasmEmitter {
+    let ug.UnitGraph graph ← ug.build_unit_graph(loaded)
+    let ug.UnitInfo u0 ← graph.units[0]
     return WasmEmitter {
-        htree ← htree,
-        type_nodes ← type_nodes,
+        trees ← graph.trees,
+        units ← graph.units,
+        cur_unit ← 0,
+        htree ← graph.trees[u0.tree_idx],
+        type_nodes ← u0.type_nodes,
         mod ← mb.new_module(),
-        console_defs ← [],
-        const_defs ← [],
-        const_exprs ← [],
+        const_decls ← [],
         fn_decls ← [],
         answer_routes ← [],
+        wl_units ← [],
+        wl_nodes ← [],
         err_issue ← "",
         err_shape ← "",
         err_msg ← ""
