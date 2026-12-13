@@ -48,9 +48,23 @@ fn prelude() → string {
             print('error: ' + reason, file=sys.stderr)
             raise SystemExit(70)
 
-        def _abort():
-            print('abort: assertion failed', file=sys.stderr)
+        def _abort(reason='assertion failed'):
+            print('abort: ' + reason, file=sys.stderr)
             raise SystemExit(70)
+
+        def _parse_decimal_int(text):
+            negative = text.startswith('-')
+            digits = text[1:] if text.startswith(('+', '-')) else text
+            if not digits.isascii() or not digits.isdecimal():
+                raise _Failure('text to integer conversion failed')
+            # Bound input to int() independently of the interpreter digit limit.
+            magnitude = digits.lstrip('0') or '0'
+            if len(magnitude) <= 19:
+                value = int(magnitude)
+                result = -value if negative else value
+                if -(1 << 63) <= result < (1 << 63):
+                    return result
+            raise _Failure('text to integer conversion out of range')
 
         def _lookup(items, i):
             return items[i] if 0 <= i < len(items) else None
