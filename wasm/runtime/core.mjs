@@ -73,6 +73,30 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
   const texts = createTextStore(getMemory);
   const handles = createHandleTable();
   const displayTokens = { true: "true", false: "false", none: "none", tuple: "tuple" };
+  let errActive = 0;
+  let errPayload = 0n;
+  let catchDepth = 0;
+
+  function raiseHostError(msg) {
+    if (catchDepth > 0) {
+      errActive = 1;
+      errPayload = BigInt(texts.intern(msg));
+      return true;
+    }
+    return false;
+  }
+
+  function aggregateEq(aH, bH) {
+    if (aH === bH) return 1;
+    const a = handles.get(aH);
+    const b = handles.get(bH);
+    if (!a || !b || a.kind !== "struct" || b.kind !== "struct") return 0;
+    if (a.genusId !== b.genusId || a.fields.length !== b.fields.length) return 0;
+    for (let i = 0; i < a.fields.length; i += 1) {
+      if (a.fields[i] !== b.fields[i]) return 0;
+    }
+    return 1;
+  }
 
   function answer(route, payload = "") {
     const fn = instanceRef?.exports?.__faber_answer;
@@ -174,6 +198,32 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     __faber_rt_v1_trap(msgH, kind) {
       throw new Error(`faber trap(${kind}): ${texts.read(msgH)}`);
     },
+    __faber_rt_v1_err_enter() {
+      catchDepth += 1;
+    },
+    __faber_rt_v1_err_leave() {
+      if (catchDepth > 0) catchDepth -= 1;
+    },
+    __faber_rt_v1_err_throw(payload) {
+      if (catchDepth > 0) {
+        errActive = 1;
+        errPayload = BigInt(payload);
+        return;
+      }
+      throw new Error(`uncaught faber error: ${payload}`);
+    },
+    __faber_rt_v1_err_is_set() {
+      return errActive;
+    },
+    __faber_rt_v1_err_take() {
+      const p = errPayload;
+      errActive = 0;
+      errPayload = 0n;
+      return p;
+    },
+    __faber_rt_v1_aggregate_eq(aH, bH) {
+      return aggregateEq(aH, bH);
+    },
 
     // --- Text literal & full string operations (GAP-HOST-1) ---
     __faber_rt_v1_text_from_mem(ptr, len) {
@@ -228,7 +278,13 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     },
     __faber_rt_v1_text_slice(h, start, end) {
       const chars = [...texts.read(h)];
-      return texts.intern(chars.slice(Number(start), Number(end)).join(""));
+      const s = Number(start);
+      const e = Number(end);
+      if (s < 0 || e < s || e > chars.length) {
+        if (raiseHostError("string slice out of bounds")) return 0;
+        throw new Error(`string slice out of bounds: ${s}..${e} (len ${chars.length})`);
+      }
+      return texts.intern(chars.slice(s, e).join(""));
     },
     __faber_rt_v1_text_split(h, sepH) {
       const parts = texts.read(h).split(texts.read(sepH)).map((p) => BigInt(texts.intern(p)));
@@ -236,6 +292,10 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     },
     __faber_rt_v1_text_parse_integer(h) {
       const s = texts.read(h).trim();
+      if (!/^[+-]?\d+$/.test(s)) {
+        if (raiseHostError(`invalid integer: ${s}`)) return 0n;
+        throw new Error(`invalid integer: ${s}`);
+      }
       return BigInt(s);
     },
 
@@ -364,7 +424,13 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     },
     __faber_rt_v1_array_slice(h, start, end) {
       const arr = handles.get(h);
-      return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: arr.items.slice(Number(start), Number(end)) });
+      const s = Number(start);
+      const e = Number(end);
+      if (s < 0 || e < s || e > arr.items.length) {
+        if (raiseHostError("list slice out of bounds")) return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: [] });
+        throw new Error(`list slice out of bounds: ${s}..${e} (len ${arr.items.length})`);
+      }
+      return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: arr.items.slice(s, e) });
     },
 
     // --- Maps & Sets (GAP-HOST-1) ---
@@ -382,8 +448,19 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     },
     __faber_rt_v1_map_get(h, k) {
       const m = handles.get(h).entries;
-      if (!m.has(k)) throw new Error("map key not found");
+      if (!m.has(k)) {
+        if (raiseHostError("map key not found")) return 0n;
+        throw new Error("map key not found");
+      }
       return m.get(k);
+    },
+    __faber_rt_v1_map_keys(h) {
+      const m = handles.get(h);
+      return handles.alloc({ kind: "array", elemKind: m.keyKind, items: Array.from(m.entries.keys()) });
+    },
+    __faber_rt_v1_map_values(h) {
+      const m = handles.get(h);
+      return handles.alloc({ kind: "array", elemKind: m.valKind, items: Array.from(m.entries.values()) });
     },
     __faber_rt_v1_map_contains(h, k) {
       return handles.get(h).entries.has(k) ? 1 : 0;

@@ -66,6 +66,7 @@ def test_fixtures_parity():
             "option_format_assert",
             "leftovers_inf_diag",
             "control_for_escapes",
+            "lang_coverage",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
@@ -94,7 +95,7 @@ def test_fixtures_parity():
 
 def test_refusal():
     for name, expected_issue in [
-        ("reject_union", "wasm_unsupported_item"),
+        ("reject_interface", "wasm_unsupported_item"),
         ("reject_record_eq", "wasm_unsupported_binop"),
         ("reject_float_option", "wasm_unsupported_option"),
         ("reject_inf_bigint", "wasm_unsupported_inf"),

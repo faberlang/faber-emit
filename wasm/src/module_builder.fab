@@ -146,6 +146,15 @@ class WasmModule {
     mut int imp_route_call_text
     mut int imp_route_call_list_i64
     mut int imp_route_call_list_text
+    mut int imp_err_enter
+    mut int imp_err_leave
+    mut int imp_err_throw
+    mut int imp_err_is_set
+    mut int imp_err_take
+    mut int imp_map_keys
+    mut int imp_map_values
+    mut int imp_aggregate_eq
+    mut int imp_genus_id
     mut int imp_field_get_i64
     mut int imp_field_get_f64
     mut int imp_field_get_i32
@@ -265,6 +274,14 @@ class WasmModule {
         self.imp_route_call_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_text", [i32, i32, i64], [i32])
         self.imp_route_call_list_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_list_i64", [i32, i32, i64], [i32])
         self.imp_route_call_list_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_list_text", [i32, i32, i64], [i32])
+        self.imp_err_enter ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_enter", [], [])
+        self.imp_err_leave ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_leave", [], [])
+        self.imp_err_throw ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_throw", [i64], [])
+        self.imp_err_is_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_is_set", [], [i32])
+        self.imp_err_take ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_take", [], [i64])
+        self.imp_map_keys ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_keys", [i32], [i32])
+        self.imp_map_values ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_values", [i32], [i32])
+        self.imp_aggregate_eq ← self.add_import("faber_rt_v1", "__faber_rt_v1_aggregate_eq", [i32, i32], [i32])
     }
 
     fn register_aggregate_imports() → void {
@@ -274,6 +291,7 @@ class WasmModule {
         let int i64 ← binary.VAL_I64
         let int f64 ← binary.VAL_F64
 
+        self.imp_genus_id ← self.add_import("faber_aggregate", "genus_id", [i32], [i32])
         self.imp_field_get_i64 ← self.add_import("faber_aggregate", "field_i32_to_i64", [i32, i32], [i64])
         self.imp_field_get_f64 ← self.add_import("faber_aggregate", "field_i32_to_f64", [i32, i32], [f64])
         self.imp_field_get_i32 ← self.add_import("faber_aggregate", "field_i32_to_i32", [i32, i32], [i32])
@@ -555,6 +573,15 @@ fn new_module() → WasmModule {
         imp_route_call_text ← -1,
         imp_route_call_list_i64 ← -1,
         imp_route_call_list_text ← -1,
+        imp_err_enter ← -1,
+        imp_err_leave ← -1,
+        imp_err_throw ← -1,
+        imp_err_is_set ← -1,
+        imp_err_take ← -1,
+        imp_map_keys ← -1,
+        imp_map_values ← -1,
+        imp_aggregate_eq ← -1,
+        imp_genus_id ← -1,
         imp_field_get_i64 ← -1,
         imp_field_get_f64 ← -1,
         imp_field_get_i32 ← -1,

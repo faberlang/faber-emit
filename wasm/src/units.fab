@@ -66,6 +66,7 @@ class UnitInfo {
     mut list<UnitItemRef> fn_items
     mut list<UnitItemRef> const_items
     mut list<UnitItemRef> struct_items
+    mut list<UnitItemRef> enum_items
     mut list<UnitStructAlias> struct_aliases
 }
 
@@ -83,7 +84,7 @@ fn make_unit_info(int unit_id, int tree_idx, string canonical_key, bool is_entry
     let int resolver_node ← hir.find_child_by_tag(htree, root_node, "resolver")
     let int libraries_node ← hir.find_child_by_tag(htree, root_node, "libraries")
     let list<int> type_nodes ← hir.extract_type_nodes(htree, root_node)
-    return UnitInfo { unit_id ← unit_id, tree_idx ← tree_idx, canonical_key ← canonical_key, is_entry ← is_entry, is_local_module ← is_local_module, root_node ← root_node, mod_node ← mod_node, items_node ← items_node, entry_node ← entry_node, resolver_node ← resolver_node, libraries_node ← libraries_node, type_nodes ← type_nodes, local_edges ← local_edges, console_defs ← [], ns_imports ← [], sel_imports ← [], fn_items ← [], const_items ← [], struct_items ← [], struct_aliases ← [] }
+    return UnitInfo { unit_id ← unit_id, tree_idx ← tree_idx, canonical_key ← canonical_key, is_entry ← is_entry, is_local_module ← is_local_module, root_node ← root_node, mod_node ← mod_node, items_node ← items_node, entry_node ← entry_node, resolver_node ← resolver_node, libraries_node ← libraries_node, type_nodes ← type_nodes, local_edges ← local_edges, console_defs ← [], ns_imports ← [], sel_imports ← [], fn_items ← [], const_items ← [], struct_items ← [], enum_items ← [], struct_aliases ← [] }
 }
 
 fn find_unit_by_key(list<UnitInfo> units, string key) → int {
@@ -159,6 +160,36 @@ fn index_import_payload(sexp.Tree htree, mut UnitInfo u, int payload) → void {
     }
 }
 
+fn index_unit_decl(sexp.Tree htree, mut UnitInfo u, int def_id, int def_node, int annots, int payload) → void {
+    let string kind ← hir.head_sym(htree, payload)
+    let list<int> pks ← hir.kids_or_empty(htree, payload)
+
+    if kind ≡ "import" {
+        index_import_payload(htree, mut u, payload)
+        return
+    }
+
+    if pks.length() ≺ 2 then return
+
+    let UnitItemRef item ← UnitItemRef { def_id ← def_id, name ← hir.string_atom_text(htree, pks[1]), annots_node ← annots, payload_node ← payload }
+
+    switch kind {
+        case "function" { u.fn_items.append(item) }
+        case "constant" { u.const_items.append(item) }
+        case "struct" {
+            if ¬hir.is_builtin_def(htree, def_node) {
+                u.struct_items.append(item)
+            }
+        }
+        case "enum" {
+            if ¬hir.is_builtin_def(htree, def_node) {
+                u.enum_items.append(item)
+            }
+        }
+        default {}
+    }
+}
+
 fn index_unit_items(sexp.Tree htree, mut UnitInfo u) → void {
     let list<int> iks ← hir.kids_or_empty(htree, u.items_node)
 
@@ -168,23 +199,7 @@ fn index_unit_items(sexp.Tree htree, mut UnitInfo u) → void {
         if ks.length() ≺ 5 then continue
 
         let int def_id ← hir.decode_def_id(htree, ks[2])
-        let int annots ← ks[3]
-        let int payload ← ks[4]
-        let string kind ← hir.head_sym(htree, payload)
-        let list<int> pks ← hir.kids_or_empty(htree, payload)
-
-        if kind ≡ "import" {
-            index_import_payload(htree, mut u, payload)
-        }
-        elif kind ≡ "function" and pks.length() ≽ 2 {
-            u.fn_items.append(UnitItemRef { def_id ← def_id, name ← hir.string_atom_text(htree, pks[1]), annots_node ← annots, payload_node ← payload })
-        }
-        elif kind ≡ "constant" and pks.length() ≽ 2 {
-            u.const_items.append(UnitItemRef { def_id ← def_id, name ← hir.string_atom_text(htree, pks[1]), annots_node ← annots, payload_node ← payload })
-        }
-        elif kind ≡ "struct" and ¬ hir.is_builtin_def(htree, ks[2]) and pks.length() ≽ 2 {
-            u.struct_items.append(UnitItemRef { def_id ← def_id, name ← hir.string_atom_text(htree, pks[1]), annots_node ← annots, payload_node ← payload })
-        }
+        index_unit_decl(htree, mut u, def_id, ks[2], ks[3], ks[4])
     }
 }
 
