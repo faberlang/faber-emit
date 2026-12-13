@@ -30,7 +30,19 @@ selective imports and namespace-qualified function values. It links modules
 into a single executable script with separate definition namespaces. The
 package filesystem adapter requires a supported Unix host.
 
-These examples describe the tested subset. Separate sibling files, general
+## Package files
+
+A host that sees `package_files_v1: true` may invoke
+`faber-emit-python build-files <transport-directory>`. Success writes one JSON
+object with an `entry` path and a `files` array of objects with `path` and
+UTF-8 `text` fields. The entry is `main.py`. Multi-module builds share
+`_faber_error.py` for runtime types and emit importable siblings, including
+directory modules. The plugin rejects ambiguous module names before writing
+stdout. Module paths currently require ASCII names. The host owns validation,
+publication, the executable bit and cleanup of previously recorded files.
+Older clients can continue using `build` for a linked script.
+
+These examples describe the tested subset. General
 provider and device support, mounted commands, dynamic shapes, broadcasting,
 other numeric policies and complete diagnostic parity remain outside it.
 The NumPy reference backend is separate.

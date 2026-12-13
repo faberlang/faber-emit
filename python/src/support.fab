@@ -52,6 +52,9 @@ fn prelude() → string {
             print('abort: assertion failed', file=sys.stderr)
             raise SystemExit(70)
 
+        def _lookup(items, i):
+            return items[i] if 0 <= i < len(items) else None
+
         def _at(items, i):
             if not 0 <= i < len(items):
                 raise _Failure('at: index out of range or key missing')
@@ -213,6 +216,10 @@ fn prelude() → string {
                     return (1, 0, 0)
                 return (0, x, math.copysign(1, x))
             return x
+
+        class _Byte(int):
+            def __str__(self):
+                return f'0x{self:02x}'
 
         def _show(value, nested=False):
             if isinstance(value, bool):

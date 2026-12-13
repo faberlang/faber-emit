@@ -180,6 +180,35 @@ main async {
 }
 '''), b"8", stderr=b"positive required")
 
+    check(build(root, "async_forward", r"""
+fn next_value(int n) async → int { return n + 3 }
+fn forward(int n) async → int { return await next_value(n) }
+main async {
+    let int answer ↢ forward(9)
+    console.out ⇇ "§\n"(answer)
+}
+"""), b"12\n")
+
+    check(build(root, "optional_lookup", r"""
+fn fallback() → int {
+    console.err ⇇ "missing"
+    return 9
+}
+main {
+    let list<int> values ← [0, 3]
+    let int first ← values.get(0) coalesce fallback()
+    let int last ← values.get(4) coalesce fallback()
+    console.out ⇇ "§ § §\n"(first, last, values.slice(0, 1) ⊥ [7])
+}
+"""), b"0 9 [0]\n", stderr=b"missing")
+
+    check(build(root, "byte_windows", r"""
+main {
+    let list<b8> sample ← [0, 11, 255]
+    console.out ⇇ "§ §\n"(sample.slice(1, 3) ⊥ [7], sample.slice(2, 1) ⊥ [7])
+}
+"""), b"[0x0b, 0xff] [0x07]\n")
+
     check(build(root, "text_index", r'''
 main {
     let string word ← "naïve"
