@@ -192,6 +192,44 @@ main {
     result = run(PLUGIN, "build", bundle, status=2)
     assert not result.stdout and json.loads(result.stderr)["issue"] == "python_unsupported"
 
+    # A selective import and a namespace import can refer to one function.
+    (package / "src/main.fab").write_text(r'''import from "norma:console"
+import from "./first" let { shift }
+import from "./first"
+fn apply((int) → int callback) → int { return callback(6) }
+main { console.out ⇇ "§ §\n"(apply(shift), apply(first.shift)) }
+''')
+    env["CAPTURE"] = str(root / "selective")
+    linked = run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    script.write_text(linked.stdout)
+    assert run("python3", script).stdout == "7 7\n"
+    assert run(FABER, "run", package).stdout == "7 7\n"
+
+    # Exercise a transitive import, then make the same metadata cyclic.
+    (package / "src/second.fab").write_text('''module second
+import from "./first"
+@ public
+fn nested(int n) → int { return first.shift(n) }
+''')
+    (package / "src/main.fab").write_text(r'''import from "norma:console"
+import from "./second"
+main { console.out ⇇ "§\n"(second.nested(10)) }
+''')
+    chain = root / "chain"
+    env["CAPTURE"] = str(chain)
+    linked = run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    script.write_text(linked.stdout)
+    assert run("python3", script).stdout == "11\n"
+    assert run(FABER, "run", package).stdout == "11\n"
+    metadata = chain / "package.json"
+    graph = json.loads(metadata.read_text())
+    first = next(m for m in graph["modules"] if m["source"].endswith("first.fab"))
+    second = next(m for m in graph["modules"] if m["source"].endswith("second.fab"))
+    first["imports"].append({"binding": "second", "source": second["source"]})
+    metadata.write_text(json.dumps(graph))
+    result = run(PLUGIN, "build", chain, status=2)
+    assert not result.stdout and json.loads(result.stderr)["issue"] == "python_unsupported"
+
     corpus = os.environ.get("FABER_CORPUS")
     if corpus:
         for name in ["reference/case/sections/toml-faber-stdout.fab",
