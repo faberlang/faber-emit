@@ -12,7 +12,7 @@ fn capabilities_json() → string {
     return «{
   "protocol_version": 1,
   "target": "isa",
-  "description": "Pure-Faber direct-ISA native emitter plugin over +++ sexp lir (AArch64 Mach-O spike)",
+  "description": "Pure-Faber direct-ISA native emitter plugin over +++ sexp lir (AArch64 Mach-O & x86-64 ELF64)",
   "output_extension": "o",
   "supports_package": false,
   "supports_build": false,
