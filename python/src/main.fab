@@ -56,12 +56,21 @@ fn import_table(list<value> edges, map<string, string> owners, string entry) →
     return imports
 }
 
+fn module_key(list<string> segments) → string {
+    mut list<string> components ← []
+    for from segments let segment {
+        components.append("§:§"(segment.length(), segment))
+    }
+    return "module:" + components.join("")
+}
+
 fn package_script(string root, bool split_files) → string ⇥ string {
     let _ wire ← read_file(root + "/package.json")
     mut list<string> sources ← []
     mut list<package.DocumentHandle> documents ← []
     mut list<list<value>> imports_by_module ← []
     mut list<list<string>> identities ← []
+    mut map<string, string> module_keys ← {}
     mut string entry ← ""
     do {
         let _ limits ← package.Limits { bytes = 16777216, modules = 4096, imports = 65536, providers = 65536 }
@@ -69,7 +78,9 @@ fn package_script(string root, bool split_files) → string ⇥ string {
         entry ← package.entry(graph) ↦ string ⊥ ""
         if package.device(graph).length() ≢ 0 then throw "unsupported device document"
         for from package.modules(graph) let row {
-            identities.append(package.module_segments(row))
+            let _ segments ← package.module_segments(row)
+            identities.append(segments)
+            module_keys[package.module_source(row)] ← module_key(segments)
             sources.append(package.module_source(row))
             documents.append(package.module_document(row))
             imports_by_module.append(package.module_imports(row))
@@ -124,6 +135,14 @@ fn package_script(string root, bool split_files) → string ⇥ string {
         if previous ≡ libraries.length() then throw "cyclic or unresolved module dependency"
     }
     let _ imports ← import_table(imports_by_module[start], owners, entry)
+    # A command route prefix may differ from the owner or its import alias.
+    # Restrict command resolution to modules directly imported by the entry.
+    for from imports_by_module[start] let edge {
+        let _ source ← value.require_string(edge, "source")
+        let _ key ← module_keys[source]
+        if exports.has(key) and exports[key] ≢ owners[source] then throw "ambiguous command module"
+        exports[key] ← owners[source]
+    }
     let _ preface ← when separate then layout.dependencies(imports_by_module[start], names) else libraries.join("\n")
     let _ script ← translate(read_unit(root, documents[start]), "", imports, mut exports, preface, separate)
     if ¬ split_files then return script
@@ -883,10 +902,14 @@ class Emitter {
         for range 1 ‥ options.length() let i {
             let _ option ← self.kids(options[i])
             if option.length() ≡ 10 and self.atom(option[3]) ≡ "bytes" then unsupported_feature("unsupported byte option")
+            if option.length() ≡ 10 and self.atom(option[3]) ≡ "text" and hir.is_nil(self.tree, option[8]) and self.atom(option[9]) ≡ "#false" {
+                values.append("(§, §, §, §, True)"(self.cli_text(option[1]), self.cli_text(option[4]), self.cli_text(option[5]), self.cli_text(option[6])))
+                continue
+            }
             if option.length() ≢ 10 or self.atom(option[3]) ≢ "bool" or self.atom(option[9]) ≢ "#true" then throw "unsupported CLI option"
             let _ initial ← self.kids(option[8])
             if initial.length() ≢ 2 or self.atom(initial[1]) ≢ "#false" then throw "unsupported flag default"
-            values.append("(§, §, §, §)"(self.cli_text(option[1]), self.cli_text(option[4]), self.cli_text(option[5]), self.cli_text(option[6])))
+            values.append("(§, §, §, §, False)"(self.cli_text(option[1]), self.cli_text(option[4]), self.cli_text(option[5]), self.cli_text(option[6])))
         }
         return "[§]"(values.join(", "))
     }
@@ -904,27 +927,52 @@ class Emitter {
         return "[§]"(values.join(", "))
     }
 
+    fn command_target(list<int> cmd, map<string, string> functions) → string ⇥ string {
+        let _ symbol ← self.atom(cmd[4])
+        if hir.is_nil(self.tree, cmd[2]) {
+            if ¬ functions.has(symbol) then throw "unresolved command"
+            return functions[symbol]
+        }
+        let _ owner ← self.kids(cmd[2])
+        if self.tag(cmd[2]) ≢ "module-path" or owner.length() ≺ 2 then throw "invalid command module"
+        mut list<string> segments ← []
+        for range 1 ‥ owner.length() let i {
+            if ¬ sexp.is_string(self.tree, owner[i]) then throw "invalid module segment"
+            segments.append(self.atom(owner[i]))
+        }
+        let _ key ← module_key(segments)
+        if ¬ self.exports.has(key) then throw "unresolved command module"
+        let _ target ← "command:§§"(self.exports[key], symbol)
+        if ¬ self.exports.has(target) then throw "unresolved mounted command"
+        return self.exports[target]
+    }
+
     fn cli_plan(int node, map<string, string> functions) → string ⇥ string {
         let _ plan ← self.kids(node)
         if plan.length() ≢ 12 or ¬ hir.is_nil(self.tree, plan[11]) then throw "unsupported CLI exit"
         let _ commands ← self.kids(plan[10])
-        if self.tag(plan[10]) ≢ "commands" or self.kids(plan[7]).length() ≢ 1 then throw "unsupported CLI layout"
+        if self.tag(plan[10]) ≢ "commands" then throw "unsupported CLI layout"
         let _ subcommands ← self.atom(plan[3]) ≡ "subcommand"
         if subcommands ≢ (commands.length() ≻ 1) then throw "invalid CLI mode"
         mut list<string> routes ← []
         for range 1 ‥ commands.length() let i {
             let _ cmd ← self.kids(commands[i])
-            if cmd.length() ≢ 10 or ¬ hir.is_nil(self.tree, cmd[2]) then throw "unsupported mounted command"
+            if cmd.length() ≢ 10 then throw "invalid command"
             let _ route ← self.kids(cmd[1])
-            let _ symbol ← self.atom(cmd[4])
-            if route.length() ≢ 2 or ¬ functions.has(symbol) then throw "unresolved command"
+            let _ target ← self.command_target(cmd, functions)
+            if self.tag(cmd[1]) ≢ "path" or route.length() ≺ 2 then throw "invalid command path"
+            mut list<string> path ← []
+            for range 1 ‥ route.length() let j {
+                if ¬ sexp.is_string(self.tree, route[j]) then throw "invalid command segment"
+                path.append(self.cli_text(route[j]))
+            }
             let _ aliases ← self.kids(cmd[6])
             mut list<string> labels ← []
             for range 1 ‥ aliases.length() let j {
                 labels.append(self.cli_text(aliases[j]))
             }
             let _ binding ← when hir.is_nil(self.tree, cmd[5]) then "False" else "True"
-            routes.append("(§, [§], §, §, §, §, §)"(self.cli_text(route[1]), labels.join(", "), self.cli_text(cmd[7]), functions[symbol], binding, self.cli_flags(cmd[8]), self.cli_operands(cmd[9])))
+            routes.append("([§], [§], §, §, §, §, § + §)"(path.join(", "), labels.join(", "), self.cli_text(cmd[7]), target, binding, self.cli_flags(cmd[8]), self.cli_operands(plan[7]), self.cli_operands(cmd[9])))
         }
         return "_cli(§, §, §, §, §, §, [§])"(self.cli_text(plan[1]), self.cli_text(plan[4]), self.cli_text(plan[5]), self.cli_flags(plan[6]), self.cli_flags(plan[8]), self.cli_operands(plan[9]), routes.join(", "))
     }
@@ -1529,7 +1577,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         if ¬ sexp.is_string(tree, tokens[i]) then throw "invalid display word"
         words.append(literal(hir.atom_text(tree, tokens[i])))
     }
-    mut Emitter em ← Emitter { words ← "(" + words.join(", ") + ")", text_def ← -1, tree ← tree, types ← hir.extract_type_nodes(tree, root), names ← {}, prefix ← prefix, exports ← exports, namespaces ← {}, variants ← {}, cells ← {}, methods ← {}, classes ← {}, entry_plan ← "", async_context ← false, loop_depth ← 0, console_def ← -1 }
+    mut Emitter em ← Emitter { words ← "(§)"(words.join(", ")), text_def ← -1, tree ← tree, types ← hir.extract_type_nodes(tree, root), names ← {}, prefix ← prefix, exports ← exports, namespaces ← {}, variants ← {}, cells ← {}, methods ← {}, classes ← {}, entry_plan ← "", async_context ← false, loop_depth ← 0, console_def ← -1 }
     let _ resolver ← hir.find_child_by_tag(tree, root, "resolver")
     let _ bindings_node ← hir.find_child_by_tag(tree, resolver, "module-bindings")
     let _ resolved ← em.kids(bindings_node)
@@ -1597,8 +1645,15 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         let _ annotations ← em.kids(item[3])
         let _ command_mark ← hir.find_child_by_tag(tree, item[3], "annotation")
         let _ mark ← em.kids(command_mark)
-        if has_cli and mark.length() ≽ 2 and em.atom(mark[1]) ≡ "imperium" {
-            commands[em.atom(fnparts[1])] ← em.name(item[2])
+        if cli ≽ 0 and mark.length() ≽ 2 and em.atom(mark[1]) ≡ "imperium" {
+            if em.atom(fnparts[8]) ≢ "sync-finite" then throw "unsupported async CLI command"
+            let _ symbol ← em.atom(fnparts[1])
+            if prefix ≡ "" {
+                commands[symbol] ← em.name(item[2])
+            }
+            else {
+                exports["command:§§"(prefix, symbol)] ← em.name(item[2])
+            }
         }
         elif annotations.length() ≡ 2 {
             let _ annotation ← em.kids(annotations[1])
