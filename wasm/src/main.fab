@@ -8,27 +8,69 @@ locale = "en"
 # binary (.wasm) modules paired with the unified JS host (`runtime/core.mjs`).
 #
 # `faber` resolves `--target wasm` to `faber-emit-wasm`, negotiates the
-# `["hir"]` input tier via `capabilities`, and streams a `+++ sexp hir`
-# document to `emit [path|-]`.
+# `["hir"]` input tier via `capabilities`, and streams either a single
+# `+++ sexp hir` document (`emit [path|-]`) or a version 1 package transport
+# directory (`emit <dir>`).
 # =============================================================================
 
 import from "norma:console"
-
-import from "norma:emitter"
 
 import from "norma:fs"
 
 import from "norma:process"
 
-import from "norma:sexp"
-
 import from "./binary"
 
 import from "./emit"
 
-import from "./hir"
+import from "./package" let pkg
 
 import from "./protocol"
+
+fn load_input(list<string> args) → pkg.LoadedPackage {
+    if args.length() ≽ 2 and args[1] ≢ "-" {
+        let string path ← args[1]
+
+        if fs.is_directory(path) {
+            do {
+                return pkg.load_package_dir(path)
+            }
+            catch err {
+                protocol.write_refusal("refusal", "package", "wasm_package_error", "package", err)
+                process.exit_process(65)
+            }
+        }
+
+        mut string document ← ""
+
+        do {
+            document ← fs.read_file<string>(path)
+        }
+        catch err {
+            let _ ? ← err
+            protocol.write_refusal("refusal", "io", "wasm_io_error", "io", "failed to read §"(path))
+            process.exit_process(66)
+        }
+
+        do {
+            return pkg.load_single_document(document)
+        }
+        catch err {
+            protocol.write_refusal("refusal", "schema", "wasm_schema_error", "hir", err)
+            process.exit_process(65)
+        }
+    }
+
+    let string document ← protocol.read_all_stdin()
+
+    do {
+        return pkg.load_single_document(document)
+    }
+    catch err {
+        protocol.write_refusal("refusal", "schema", "wasm_schema_error", "hir", err)
+        process.exit_process(65)
+    }
+}
 
 main {
     let list<string> args ← process.argv()
@@ -57,54 +99,9 @@ main {
         process.exit_process(64)
     }
 
-    mut string document ← ""
-
-    if args.length() ≽ 2 and args[1] ≢ "-" {
-        let string path ← args[1]
-
-        do {
-            document ← fs.read_file<string>(path)
-        }
-        catch err {
-            let _ ? ← err
-            protocol.write_refusal("refusal", "io", "wasm_io_error", "io", "failed to read §"(path))
-            process.exit_process(66)
-        }
-    }
-    else {
-        document ← protocol.read_all_stdin()
-    }
-
-    mut string hir_section ← ""
-
-    do {
-        hir_section ← emitter.select_section(document, "hir")
-    }
-    catch err {
-        protocol.write_refusal("refusal", "section", "wasm_section_error", "hir-section", err)
-        process.exit_process(65)
-    }
-
-    mut sexp.Tree htree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
-
-    do {
-        htree ← sexp.parse(hir_section)
-    }
-    catch err {
-        protocol.write_refusal("refusal", "sexp", "wasm_sexp_error", "hir-sexp", sexp.describe(err))
-        process.exit_process(65)
-    }
-
-    let list<int> hroot_kids ← sexp.kids_of(htree, htree.root)
-
-    if hroot_kids.length() ≡ 0 or hir.head_sym(htree, htree.root) ≢ "artifact" {
-        protocol.write_refusal("refusal", "schema", "wasm_schema_error", "hir", "expected top-level (artifact ...) form")
-        process.exit_process(65)
-    }
-
-    let list<int> type_nodes ← hir.extract_type_nodes(htree, htree.root)
-    let emit.WasmEmitter em ← emit.new_emitter(htree, type_nodes)
-    let list<int> wasm_bytes ← em.emit_artifact(htree.root)
+    let pkg.LoadedPackage loaded ← load_input(args)
+    let emit.WasmEmitter em ← emit.new_package_emitter(loaded)
+    let list<int> wasm_bytes ← em.emit_package()
 
     if em.has_err() {
         let string cat ← when em.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"

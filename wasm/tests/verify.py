@@ -42,6 +42,7 @@ def test_capabilities():
     cap = json.loads(r.stdout)
     assert cap["target"] == "wasm", cap
     assert cap["output_extension"] == "wasm", cap
+    assert cap["supports_package"] is True, cap
     assert cap["supports_build"] is True, cap
     assert cap["input_tiers"] == ["hir"], cap
     assert cap["schema_versions"]["hir"] == 164, cap
@@ -132,6 +133,207 @@ def test_call_answer_routes():
     print(r.stdout.strip())
 
 
+def run_node_linked_wasm(host_mjs: pathlib.Path, wasm_path: pathlib.Path, answer_arg: str | None = None) -> dict:
+    ans_line = (
+        f"const ans = inst.answer('ui:double', {json.dumps(answer_arg)});"
+        if answer_arg is not None
+        else "const ans = null;"
+    )
+    init_line = "const exportedInit = typeof inst.exports.init === 'function' ? String(inst.exports.init()) : null;"
+    script = f"""
+import fs from "node:fs";
+import {{ instantiateFaber }} from {json.dumps(str(host_mjs))};
+const bytes = fs.readFileSync({json.dumps(str(wasm_path))});
+const lines = [];
+const called = [];
+const inst = instantiateFaber(bytes, {{
+  onDiagnostic: (l) => lines.push(l),
+  routes: {{
+    "runtime:dom_set_text": (opener) => {{
+      called.push(opener);
+      return "ok";
+    }},
+  }},
+}});
+(inst.exports.incipit ?? inst.exports.main)();
+{ans_line}
+{init_line}
+console.log(JSON.stringify({{ lines, called, ans, exportedInit }}));
+"""
+    r = subprocess.run([NODE, "--input-type=module", "-e", script], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"node linked wasm failed ({host_mjs.name}):\n{r.stderr}\n{r.stdout}")
+    return json.loads(r.stdout)
+
+
+def test_package_and_library_linking():
+    """Verify multi-module package transport (package.json) and pure-Faber library linking."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+
+        # 1. Pure-Faber external library `mylib:dom` (with unused enum/async to verify demand-driven linking)
+        lib_dir = root / "libhome" / "mylib"
+        (lib_dir / "src").mkdir(parents=True)
+        (lib_dir / "faber.toml").write_text(
+            '[package]\nname = "mylib"\nversion = "0.1.0"\n\n'
+            '[library]\nprovider = "mylib"\n\n'
+            '[paths]\nsource = "src"\n\n'
+            '[build]\nkind = "lib"\ntargets = ["clif"]\n'
+        )
+        (lib_dir / "src" / "dom.fab").write_text(
+            '+++ toml\nlocale = "en"\n\n+++ faber\n'
+            "@ public\nconst int VERSION = 2\n\n"
+            "@ public\nenum UnusedMode {\n    Fast,\n    Slow\n}\n\n"
+            "@ public\nclass NodeRef {\n    let string id\n    mut string text\n}\n\n"
+            'fn format_pair(string id, string text) → string {\n    return "§=§"(id, text)\n}\n\n'
+            "@ public\nfn make_ref(string id, string text) → NodeRef {\n    return NodeRef { id ← id, text ← text }\n}\n\n"
+            "@ public\nfn describe(NodeRef r) → string {\n    return format_pair(r.id, r.text)\n}\n\n"
+            "@ public\nfn set_text(string id, string text) → void {\n"
+            "    let string ? ← call 'runtime:dom_set_text' ([id, text]) ↦ string\n}\n\n"
+            "@ public\nfn unused_async() async → int {\n    return 99\n}\n"
+        )
+
+        # 2. Multi-file consumer package importing sibling modules + external library
+        app = root / "app"
+        (app / "src").mkdir(parents=True)
+        (app / "faber.toml").write_text(
+            '[package]\nname = "app"\nversion = "0.1.0"\n\n'
+            '[paths]\nsource = "src"\nentry = "main.fab"\n'
+        )
+        (app / "src" / "shared.fab").write_text(
+            '+++ toml\nlocale = "en"\n\n+++ faber\n'
+            "@ public\nconst int BASE = 10\n\n"
+            "@ public\nclass Box {\n    mut int val\n}\n\n"
+            "@ public\nfn wrap(int x) → Box {\n    return Box { val ← x + BASE }\n}\n"
+        )
+        (app / "src" / "helper.fab").write_text(
+            '+++ toml\nlocale = "en"\n\n+++ faber\n'
+            'import from "./shared"\n'
+            'import from "mylib:dom"\n\n'
+            "@ public\nconst int FACTOR = 3\n\n"
+            "@ public\nclass Pair {\n    mut int a\n    let int b\n}\n\n"
+            "@ public\nfn init() → int {\n    return FACTOR * shared.BASE\n}\n\n"
+            "@ public\nfn make_pair(int x) → Pair {\n"
+            "    let shared.Box bx ← shared.wrap(x)\n"
+            "    return Pair { a ← bx.val * FACTOR, b ← dom.VERSION }\n}\n\n"
+            "@ public\nfn make_greeting(string name) → dom.NodeRef {\n"
+            '    return dom.make_ref("#greet", "hi " + name)\n}\n\n'
+            "@ answer 'ui:double'\n"
+            "fn handle_double(int x) → int {\n    return x * 2 + shared.BASE\n}\n"
+        )
+        (app / "src" / "main.fab").write_text(
+            '+++ toml\nlocale = "en"\n\n+++ faber\n'
+            'import from "norma:console"\n'
+            'import from "./helper" let h\n'
+            'import from "mylib:dom" let { VERSION, NodeRef, describe, set_text }\n\n'
+            "fn init() → int {\n    return h.init() + 1\n}\n\n"
+            "main {\n"
+            "    mut h.Pair p ← h.make_pair(2)\n"
+            "    p.a ← p.a + h.FACTOR\n"
+            '    let NodeRef nr ← h.make_greeting("wasm")\n'
+            "    let int doubled ← call 'ui:double' (7) ↦ int\n"
+            "    let int total ← init() + p.a + p.b + VERSION + doubled\n"
+            '    console.write_line("total=§ desc=§"(total, describe(nr)))\n'
+            '    set_text("#out", "§"(total))\n}\n'
+        )
+
+        # Build a version 1 package transport directory directly using `faber emit --target hir`
+        transport = root / "transport"
+        transport.mkdir()
+        lib_home_args = ["--library-home", str(root / "libhome")]
+        mod_specs = [
+            ("src/main.fab", [], "module-0.fab", [{"binding": "h", "source": "src/helper.fab"}]),
+            ("src/helper.fab", ["helper"], "module-1.fab", [{"binding": "shared", "source": "src/shared.fab"}]),
+            ("src/shared.fab", ["shared"], "module-2.fab", []),
+        ]
+        mod_records = []
+        for src_rel, segs, doc_name, imports in mod_specs:
+            hir = subprocess.run(
+                [FABER, "emit", "--target", "hir", *lib_home_args, str(app / src_rel)],
+                capture_output=True,
+                check=True,
+            )
+            (transport / doc_name).write_bytes(hir.stdout)
+            mod_records.append(
+                {
+                    "source": src_rel,
+                    "segments": segs,
+                    "document": doc_name,
+                    "imports": imports,
+                    "providers": [],
+                }
+            )
+        (transport / "package.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "manifest": (app / "faber.toml").read_text(),
+                    "entry": "src/main.fab",
+                    "modules": mod_records,
+                    "device": None,
+                }
+            )
+        )
+
+        # Invoke plugin directly on the package transport directory
+        em_pkg = subprocess.run([PLUGIN, "emit", str(transport)], capture_output=True)
+        if em_pkg.returncode != 0:
+            raise RuntimeError(f"package emit failed: rc={em_pkg.returncode}\n{em_pkg.stderr.decode()}")
+        assert em_pkg.stdout[:8] == b"\x00asm\x01\x00\x00\x00", "bad wasm header for package"
+        pkg_wasm = root / "pkg.wasm"
+        pkg_wasm.write_bytes(em_pkg.stdout)
+
+        # Invoke plugin on single-file HIR carrying both local and library providers
+        em_single = subprocess.run([PLUGIN, "emit", str(transport / "module-0.fab")], capture_output=True)
+        if em_single.returncode != 0:
+            raise RuntimeError(f"single-file linked emit failed: rc={em_single.returncode}\n{em_single.stderr.decode()}")
+        assert em_single.stdout[:8] == b"\x00asm\x01\x00\x00\x00", "bad wasm header for single-file linked"
+        single_wasm = root / "single.wasm"
+        single_wasm.write_bytes(em_single.stdout)
+
+        # Verify live execution in Node across both host.mjs and browser.mjs
+        # init()=31, p.a=36+3=39, p.b=2, VERSION=2, doubled=24 -> total=98
+        for label, wpath in [("package-transport", pkg_wasm), ("single-carried", single_wasm)]:
+            for host_name in ["host.mjs", "browser.mjs"]:
+                res = run_node_linked_wasm(RUNTIME_DIR / host_name, wpath, answer_arg="15")
+                assert res["lines"] == ["total=98 desc=#greet=hi wasm"], (label, host_name, res)
+                assert res["called"] == [["#out", "98"]], (label, host_name, res)
+                assert res["ans"] == "40", (label, host_name, res)
+                assert res["exportedInit"] == "31", (label, host_name, res)
+
+        # Verify malformed package.json (path traversal) is refused cleanly
+        bad_transport = root / "bad_transport"
+        bad_transport.mkdir()
+        (bad_transport / "package.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "manifest": None,
+                    "entry": "src/main.fab",
+                    "modules": [
+                        {
+                            "source": "src/main.fab",
+                            "segments": [],
+                            "document": "../escape.fab",
+                            "imports": [],
+                            "providers": [],
+                        }
+                    ],
+                    "device": None,
+                }
+            )
+        )
+        bad_em = subprocess.run([PLUGIN, "emit", str(bad_transport)], capture_output=True)
+        assert bad_em.returncode == 65, f"expected exit 65 for traversal package.json, got {bad_em.returncode}"
+        refusal = json.loads(bad_em.stderr.decode().strip().splitlines()[-1])
+        assert refusal["kind"] == "refusal" and refusal["issue"] == "wasm_package_error", refusal
+
+        print(
+            f"[PASS] package + library linking: {len(em_pkg.stdout)}B pkg .wasm & "
+            f"{len(em_single.stdout)}B single .wasm (host.mjs & browser.mjs + confinement refusal)"
+        )
+
+
 # Host rows intentionally never admitted by emit (device/memory specialized).
 HOST_ONLY_ALLOWLIST = {
     "__faber_rt_v1_f64_slice_write",
@@ -167,4 +369,5 @@ if __name__ == "__main__":
     test_refusal()
     test_browser_seams_and_fail_closed()
     test_call_answer_routes()
+    test_package_and_library_linking()
     print("ALL WASM VERIFICATION TESTS PASSED!")

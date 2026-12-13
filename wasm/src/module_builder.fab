@@ -36,6 +36,7 @@ class FuncBody {
 
 @ public
 class StructMeta {
+    let int unit_id
     let int def_id
     let int genus_id
     let string name
@@ -267,6 +268,8 @@ class WasmModule {
     }
 
     fn register_aggregate_imports() → void {
+        if self.imp_field_get_i64 ≽ 0 then return
+
         let int i32 ← binary.VAL_I32
         let int i64 ← binary.VAL_I64
         let int f64 ← binary.VAL_F64
@@ -279,8 +282,9 @@ class WasmModule {
         self.imp_field_set_i32 ← self.add_import("faber_aggregate", "set_field_i32_i32", [i32, i32, i32], [])
     }
 
-    fn register_struct(int def_id, string name, list<string> field_names, list<int> field_types) → void {
-        let int genus_id ← self.structs.length() + 1
+    fn register_struct(int unit_id, int def_id, string name, list<string> field_names, list<int> field_types) → int {
+        let int sidx ← self.structs.length()
+        let int genus_id ← sidx + 1
         mut list<int> params ← [binary.VAL_I32]
 
         for from field_types let ft {
@@ -290,6 +294,7 @@ class WasmModule {
         let string ctor_name ← «struct_§_§»(field_types.length(), genus_id)
         let int ctor_idx ← self.add_import("faber_aggregate", ctor_name, params, [binary.VAL_I32])
         self.structs.append(StructMeta {
+            unit_id ← unit_id,
             def_id ← def_id,
             genus_id ← genus_id,
             name ← name,
@@ -297,11 +302,12 @@ class WasmModule {
             field_types ← field_types,
             ctor_import_idx ← ctor_idx
         })
+        return sidx
     }
 
-    fn find_struct_by_def(int def_id) → int {
+    fn find_struct(int unit_id, int def_id) → int {
         for range 0 ‥ self.structs.length() let i {
-            if self.structs[i].def_id ≡ def_id then return i
+            if self.structs[i].unit_id ≡ unit_id and self.structs[i].def_id ≡ def_id then return i
         }
 
         return -1

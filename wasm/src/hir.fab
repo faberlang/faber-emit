@@ -209,3 +209,114 @@ fn resolve_alias_node(sexp.Tree htree, list<int> type_nodes, int ty_id) → int 
 
     return nid
 }
+
+fn strip_fab_suffix(string p) → string {
+    if p.ends_with(".fab") and p.length() ≻ 4 {
+        return p[0 ‥ p.length() - 4]
+    }
+
+    return p
+}
+
+fn parent_dir_of(string key) → string {
+    let list<string> parts ← key.split("/")
+
+    if parts.length() ≼ 1 then return ""
+
+    mut list<string> prefix ← []
+
+    for range 0 ‥ parts.length() - 1 let i {
+        prefix.append(parts[i])
+    }
+
+    return prefix.join("/")
+}
+
+fn collapse_path_segments(string raw) → string {
+    let list<string> parts ← raw.split("/")
+    mut list<string> stack ← []
+
+    for from parts let seg {
+        if seg.length() ≡ 0 or seg ≡ "." then continue
+
+        if seg ≡ ".." {
+            if stack.length() ≻ 0 {
+                mut list<string> next ← []
+
+                for range 0 ‥ stack.length() - 1 let i {
+                    next.append(stack[i])
+                }
+
+                stack ← next
+            }
+
+            continue
+        }
+
+        stack.append(seg)
+    }
+
+    return stack.join("/")
+}
+
+@ public
+fn normalize_unit_key(string parent_key, string raw_path) → string {
+    if raw_path.contains(":") then return raw_path
+
+    let string clean ← strip_fab_suffix(raw_path)
+
+    if clean.starts_with("./") or clean.starts_with("../") {
+        let string dir ← parent_dir_of(parent_key)
+
+        if dir.length() ≻ 0 {
+            return collapse_path_segments("§/§"(dir, clean))
+        }
+    }
+
+    return collapse_path_segments(clean)
+}
+
+@ public
+fn library_identity_key(sexp.Tree htree, int ident_node) → string {
+    let list<int> ks ← kids_or_empty(htree, ident_node)
+
+    if ks.length() ≺ 3 or head_sym(htree, ident_node) ≢ "identity" then return ""
+
+    let list<int> pks ← kids_or_empty(htree, ks[1])
+
+    if pks.length() ≺ 2 then return ""
+
+    let string pkg ← string_atom_text(htree, pks[1])
+    let list<int> seg_nodes ← kids_or_empty(htree, ks[2])
+    mut list<string> segs ← []
+
+    for range 1 ‥ seg_nodes.length() let i {
+        segs.append(string_atom_text(htree, seg_nodes[i]))
+    }
+
+    if segs.length() ≡ 0 then return pkg
+
+    return "§:§"(pkg, segs.join("/"))
+}
+
+@ public
+fn interface_identity_key(sexp.Tree htree, int ident_node) → string {
+    let list<int> ks ← kids_or_empty(htree, ident_node)
+
+    if ks.length() ≺ 4 or head_sym(htree, ident_node) ≢ "identity" then return ""
+
+    let string provider ← string_atom_text(htree, ks[1])
+
+    if provider.length() ≡ 0 or provider ≡ "package" then return ""
+
+    let list<int> mks ← kids_or_empty(htree, ks[3])
+    mut list<string> segs ← []
+
+    for range 1 ‥ mks.length() let i {
+        segs.append(string_atom_text(htree, mks[i]))
+    }
+
+    if segs.length() ≡ 0 then return provider
+
+    return "§:§"(provider, segs.join("/"))
+}
