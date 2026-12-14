@@ -60,25 +60,23 @@ fn push_u64_le(mut list<int> out, int v) → void {
 }
 
 fn push_fixed16(mut list<int> out, string name) → void {
-    let list<b8> raw ← name ↦ list<b8>
+    let lb8 raw ↤ name
     let int n ← raw.length()
 
     for range 0 ‥ 16 let i {
         if i ≺ n {
-            let u8 u ← raw[i] ↦ u8
-            let int v ← u ↦ int ⊥ 0
+            let u8 u ↤ raw[i]
+            let int v ↤ u ⊥ 0
             out.append(v ∧ 0xFF)
         }
-        else {
-            out.append(0)
-        }
+        else then out.append(0)
     }
 }
 
 fn align_up(int v, int align) → int {
     let int rem ← v % align
 
-    if rem ≡ 0 then return v
+    if rem ≡ 0 ∴ v
 
     return v + (align - rem)
 }
@@ -90,12 +88,12 @@ fn pad_to(mut list<int> out, int target) → void {
 }
 
 fn string_bytes(string s) → list<int> {
-    let list<b8> raw ← s ↦ list<b8>
+    let lb8 raw ↤ s
     mut list<int> out ← []
 
     for from raw let b {
-        let u8 u ← b ↦ u8
-        let int v ← u ↦ int ⊥ 0
+        let u8 u ↤ b
+        let int v ↤ u ⊥ 0
         out.append(v ∧ 0xFF)
     }
 
@@ -106,9 +104,9 @@ fn find_name_idx(list<string> names, string target) → int {
     mut int i ← 0
 
     for from names let n {
-        if n ≡ target then return i
+        if n ≡ target ∴ i
 
-        i ← i + 1
+        i ↑
     }
 
     return -1
@@ -131,7 +129,7 @@ fn emit_arm64_object(list<int> text_words, list<DefinedSym> defined, list<TextRe
     mut list<int> sym_values ← []
 
     for from defined let s {
-        if ¬s.global {
+        if ¬ s.global {
             sym_names.append(s.name)
             sym_types.append(N_SECT)
             sym_sects.append(1)
@@ -173,7 +171,7 @@ fn emit_arm64_object(list<int> text_words, list<DefinedSym> defined, list<TextRe
         strtab.append(0)
     }
 
-    for ∞ while (strtab.length() % 8) ≢ 0 {
+    for ∞ while strtab.length() % 8 ≢ 0 {
         strtab.append(0)
     }
 
@@ -276,11 +274,11 @@ fn emit_arm64_object(list<int> text_words, list<DefinedSym> defined, list<TextRe
 }
 
 @ public
-fn to_b8_list(list<int> raw) → list<b8> {
-    mut list<b8> out ← []
+fn to_b8_list(list<int> raw) → lb8 {
+    mut lb8 out ← []
 
     for from raw let v {
-        let u8 u ← (v ∧ 0xFF) ↦ u8 ⊥ 0
+        let u8 u ↤ v ∧ 0xFF ⊥ 0
         out.append(u ↦ b8)
     }
 

@@ -25,24 +25,20 @@ fn detect_default_arch() → string {
     if env_arch ⊨ string {
         let string val ↤ env_arch
 
-        if val.length() ≻ 0 then return val
+        if val.length() ≻ 0 ∴ val
     }
 
-    if fs.exists("/proc/version") then return "x86_64-unknown-linux-gnu"
+    if fs.exists("/proc/version") ∴ "x86_64-unknown-linux-gnu"
 
     return "aarch64-apple-darwin"
 }
 
-fn is_x86_64_arch(string arch) → bool {
-    return arch ≡ "x86_64-unknown-linux-gnu" or arch ≡ "x86_64" or arch ≡ "x86-64" or arch ≡ "amd64"
-}
+fn is_x86_64_arch(string arch) → bool ∴ arch ≡ "x86_64-unknown-linux-gnu" or arch ≡ "x86_64" or arch ≡ "x86-64" or arch ≡ "amd64"
 
-fn is_aarch64_arch(string arch) → bool {
-    return arch ≡ "aarch64-apple-darwin" or arch ≡ "aarch64" or arch ≡ "arm64"
-}
+fn is_aarch64_arch(string arch) → bool ∴ arch ≡ "aarch64-apple-darwin" or arch ≡ "aarch64" or arch ≡ "arm64"
 
 fn read_input_path(string path) → string {
-    if path.length() ≡ 0 or path ≡ "-" then return protocol.read_all_stdin()
+    if path.length() ≡ 0 or path ≡ "-" ∴ protocol.read_all_stdin()
 
     do {
         return fs.read_file<string>(path)
@@ -100,7 +96,7 @@ main {
         }
         elif arg.starts_with("--arch=") {
             arch ← arg.slice(7, arg.length()) ⊥ arch
-            i ← i + 1
+            i ↑
         }
         elif arg ≡ "--opt" {
             if i + 1 ≽ args.length() {
@@ -110,12 +106,8 @@ main {
 
             let string oval ← args[i + 1]
 
-            if oval ≡ "none" {
-                opt_basic ← false
-            }
-            elif oval ≡ "basic" {
-                opt_basic ← true
-            }
+            if oval ≡ "none" then opt_basic ← false
+            elif oval ≡ "basic" then opt_basic ← true
             else {
                 protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unsupported `--opt` value: " + oval)
                 process.exit_process(64)
@@ -126,18 +118,14 @@ main {
         elif arg.starts_with("--opt=") {
             let string oval ← arg.slice(6, arg.length()) ⊥ ""
 
-            if oval ≡ "none" {
-                opt_basic ← false
-            }
-            elif oval ≡ "basic" {
-                opt_basic ← true
-            }
+            if oval ≡ "none" then opt_basic ← false
+            elif oval ≡ "basic" then opt_basic ← true
             else {
                 protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unsupported `--opt` value: " + oval)
                 process.exit_process(64)
             }
 
-            i ← i + 1
+            i ↑
         }
         elif arg.starts_with("-") and arg ≢ "-" {
             protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unknown flag: " + arg)
@@ -145,11 +133,11 @@ main {
         }
         else {
             input_path ← arg
-            i ← i + 1
+            i ↑
         }
     }
 
-    if ¬is_x86_64_arch(arch) and ¬is_aarch64_arch(arch) {
+    if ¬ is_x86_64_arch(arch) and ¬ is_aarch64_arch(arch) {
         protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unsupported `--arch` value: " + arch)
         process.exit_process(64)
     }
@@ -168,12 +156,8 @@ main {
     mut list<int> obj_bytes ← []
 
     do {
-        if is_x86_64_arch(arch) {
-            obj_bytes ← x86_64.compile_lir_sexp_to_elf(lir_payload, opt_basic)
-        }
-        else {
-            obj_bytes ← aarch64.compile_lir_sexp_to_macho(lir_payload, opt_basic)
-        }
+        if is_x86_64_arch(arch) then obj_bytes ← x86_64.compile_lir_sexp_to_elf(lir_payload, opt_basic)
+        else then obj_bytes ← aarch64.compile_lir_sexp_to_macho(lir_payload, opt_basic)
     }
     catch err {
         protocol.write_refusal("refusal", "not_yet", "isa_unsupported_lir", "lir", err)

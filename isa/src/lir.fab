@@ -67,51 +67,47 @@ class LirProgram {
 
 @ public
 fn align_up(int v, int align) → int {
-    if align ≼ 1 then return v
+    if align ≼ 1 ∴ v
 
     let int rem ← v % align
 
-    if rem ≡ 0 then return v
+    if rem ≡ 0 ∴ v
 
     return v + (align - rem)
 }
 
 @ public
 fn ty_byte_size(string ty) → int ⇥ string {
-    if ty ≡ "i8" then return 1
+    if ty ≡ "i8" ∴ 1
 
-    if ty ≡ "i16" then return 2
+    if ty ≡ "i16" ∴ 2
 
-    if ty ≡ "i32" or ty ≡ "f32" then return 4
+    if ty ≡ "i32" or ty ≡ "f32" ∴ 4
 
-    if ty ≡ "i64" or ty ≡ "f64" or ty ≡ "ptr" then return 8
+    if ty ≡ "i64" or ty ≡ "f64" or ty ≡ "ptr" ∴ 8
 
     throw "unsupported LIR type: " + ty
 }
 
 @ public
-fn ty_is64(string ty) → bool {
-    return ty ≡ "i64" or ty ≡ "f64" or ty ≡ "ptr"
-}
+fn ty_is64(string ty) → bool ∴ ty ≡ "i64" or ty ≡ "f64" or ty ≡ "ptr"
 
 @ public
-fn is_scalar_int_ty(string ty) → bool {
-    return ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" or ty ≡ "i64" or ty ≡ "ptr"
-}
+fn is_scalar_int_ty(string ty) → bool ∴ ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" or ty ≡ "i64" or ty ≡ "ptr"
 
 @ public
 fn trap_code(string name) → int {
-    if name ≡ "program-logic" then return 1
+    if name ≡ "program-logic" ∴ 1
 
-    if name ≡ "store-overflow" then return 2
+    if name ≡ "store-overflow" ∴ 2
 
-    if name ≡ "div-by-zero" or name ≡ "division-by-zero" then return 3
+    if name ≡ "div-by-zero" or name ≡ "division-by-zero" ∴ 3
 
-    if name ≡ "index-oob" then return 4
+    if name ≡ "index-oob" ∴ 4
 
-    if name ≡ "conversion-failed" then return 5
+    if name ≡ "conversion-failed" ∴ 5
 
-    if name ≡ "unhandled-error" then return 6
+    if name ≡ "unhandled-error" ∴ 6
 
     return 1
 }
@@ -128,48 +124,16 @@ fn clone_str_list(list<string> src) → list<string> {
 }
 
 @ public
-fn clone_inst(LirInst inst) → LirInst {
-    return LirInst {
-        res_names ← clone_str_list(inst.res_names),
-        res_tys ← clone_str_list(inst.res_tys),
-        op ← inst.op,
-        subop ← inst.subop,
-        a ← inst.a,
-        b ← inst.b,
-        c ← inst.c,
-        imm ← inst.imm,
-        disp ← inst.disp,
-        volatile ← inst.volatile,
-        ty ← inst.ty,
-        call_args ← clone_str_list(inst.call_args)
-    }
-}
+fn clone_inst(LirInst inst) → LirInst ∴ LirInst { res_names ← clone_str_list(inst.res_names), res_tys ← clone_str_list(inst.res_tys), op ← inst.op, subop ← inst.subop, a ← inst.a, b ← inst.b, c ← inst.c, imm ← inst.imm, disp ← inst.disp, volatile ← inst.volatile, ty ← inst.ty, call_args ← clone_str_list(inst.call_args) }
 
 @ public
-fn make_inst(string op) → LirInst {
-    return LirInst {
-        res_names ← [],
-        res_tys ← [],
-        op ← op,
-        subop ← "",
-        a ← "",
-        b ← "",
-        c ← "",
-        imm ← 0,
-        disp ← 0,
-        volatile ← false,
-        ty ← "",
-        call_args ← []
-    }
-}
+fn make_inst(string op) → LirInst ∴ LirInst { res_names ← [], res_tys ← [], op ← op, subop ← "", a ← "", b ← "", c ← "", imm ← 0, disp ← 0, volatile ← false, ty ← "", call_args ← [] }
 
 @ public
 fn inst_used_vals(LirInst inst) → list<string> {
     mut list<string> out ← []
 
-    if inst.op ≡ "const" or inst.op ≡ "stack.addr" {
-        return out
-    }
+    if inst.op ≡ "const" or inst.op ≡ "stack.addr" ∴ out
 
     if inst.op ≡ "load" or inst.op ≡ "convert" or inst.op ≡ "bitnot" {
         out.append(inst.a)
@@ -233,9 +197,7 @@ fn term_used_vals(LirBlock b) → list<string> {
 fn term_targets(LirBlock b) → list<string> {
     mut list<string> out ← []
 
-    if b.term_op ≡ "jmp" {
-        out.append(b.term_t1)
-    }
+    if b.term_op ≡ "jmp" then out.append(b.term_t1)
     elif b.term_op ≡ "br" {
         out.append(b.term_t1)
         out.append(b.term_t2)
@@ -255,7 +217,7 @@ fn resolve_subst(string v, map<string, string> subst) → string {
         if nxt ≡ cur then break
 
         cur ← nxt
-        hops ← hops + 1
+        hops ↑
     }
 
     return cur
@@ -263,9 +225,7 @@ fn resolve_subst(string v, map<string, string> subst) → string {
 
 @ public
 fn rewrite_inst_vals(mut LirInst inst, map<string, string> subst) → void {
-    if inst.op ≡ "const" or inst.op ≡ "stack.addr" {
-        return
-    }
+    if inst.op ≡ "const" or inst.op ≡ "stack.addr" then return
 
     if inst.op ≡ "load" or inst.op ≡ "convert" or inst.op ≡ "bitnot" {
         inst.a ← resolve_subst(inst.a, subst)
@@ -339,7 +299,7 @@ fn collect_val_types(LirFunc f) → map<string, string> {
 @ public
 fn find_block_idx(LirFunc f, string bb_id) → int {
     for range 0 ‥ f.blocks.length() let i {
-        if f.blocks[i].id ≡ bb_id then return i
+        if f.blocks[i].id ≡ bb_id ∴ i
     }
 
     return -1
@@ -350,40 +310,32 @@ fn order_blocks(LirFunc f) → list<int> {
     mut list<int> ordered ← []
 
     for range 0 ‥ f.blocks.length() let i {
-        if f.blocks[i].id ≡ "bb0" {
-            ordered.append(i)
-        }
+        if f.blocks[i].id ≡ "bb0" then ordered.append(i)
     }
 
     for range 0 ‥ f.blocks.length() let i {
-        if f.blocks[i].id ≢ "bb0" and ¬f.blocks[i].is_cold {
-            ordered.append(i)
-        }
+        if f.blocks[i].id ≢ "bb0" and ¬ f.blocks[i].is_cold then ordered.append(i)
     }
 
     for range 0 ‥ f.blocks.length() let i {
-        if f.blocks[i].id ≢ "bb0" and f.blocks[i].is_cold {
-            ordered.append(i)
-        }
+        if f.blocks[i].id ≢ "bb0" and f.blocks[i].is_cold then ordered.append(i)
     }
 
     return ordered
 }
 
 fn head_sym(sexp.Tree t, int node_id) → string {
-    if node_id ≺ 0 or ¬sexp.is_list(t, node_id) then return ""
+    if node_id ≺ 0 or ¬ sexp.is_list(t, node_id) ∴ ""
 
     let list<int> ks ← sexp.kids_of(t, node_id)
 
-    if ks.length() ≡ 0 then return ""
+    if ks.length() ≡ 0 ∴ ""
 
     return sexp.text(t, ks[0])
 }
 
 fn unquote(string s) → string {
-    if s.length() ≽ 2 and s.starts_with(«"») and s.ends_with(«"») {
-        return s.slice(1, s.length() - 1) ⊥ s
-    }
+    if s.length() ≽ 2 and s.starts_with(«"») and s.ends_with(«"») ∴ s.slice(1, s.length() - 1) ⊥ s
 
     return s
 }
@@ -396,12 +348,8 @@ fn sanitize_symbol(string name) → string {
         let string ch ← name.slice(i, i + 1) ⊥ "_"
         let bool ok ← (ch ≽ "a" and ch ≼ "z") or (ch ≽ "A" and ch ≼ "Z") or (ch ≽ "0" and ch ≼ "9") or ch ≡ "_"
 
-        if ok {
-            out ← out + ch
-        }
-        else {
-            out ← out + "_"
-        }
+        if ok then out ← out + ch
+        else then out ← out + "_"
     }
 
     return out
@@ -410,30 +358,26 @@ fn sanitize_symbol(string name) → string {
 @ public
 fn check_scalar_int_func(LirFunc f) → void ⇥ string {
     for from f.param_tys let ty {
-        if ¬is_scalar_int_ty(ty) then throw "unsupported param type: " + ty
+        if ¬ is_scalar_int_ty(ty) then throw "unsupported param type: " + ty
     }
 
     for from f.ret_tys let ty {
-        if ¬is_scalar_int_ty(ty) then throw "unsupported return type: " + ty
+        if ¬ is_scalar_int_ty(ty) then throw "unsupported return type: " + ty
     }
 
     for from f.blocks let b {
         for from b.param_tys let ty {
-            if ¬is_scalar_int_ty(ty) then throw "unsupported block param type: " + ty
+            if ¬ is_scalar_int_ty(ty) then throw "unsupported block param type: " + ty
         }
 
         for from b.insts let inst {
             for from inst.res_tys let ty {
-                if ¬is_scalar_int_ty(ty) then throw "unsupported value type: " + ty
+                if ¬ is_scalar_int_ty(ty) then throw "unsupported value type: " + ty
             }
 
-            if inst.op ≡ "load" and ¬is_scalar_int_ty(inst.ty) {
-                throw "unsupported load type: " + inst.ty
-            }
+            if inst.op ≡ "load" and ¬ is_scalar_int_ty(inst.ty) then throw "unsupported load type: " + inst.ty
 
-            if inst.op ≡ "convert" and ¬is_scalar_int_ty(inst.ty) {
-                throw "unsupported convert target type: " + inst.ty
-            }
+            if inst.op ≡ "convert" and ¬ is_scalar_int_ty(inst.ty) then throw "unsupported convert target type: " + inst.ty
         }
     }
 }
@@ -441,9 +385,7 @@ fn check_scalar_int_func(LirFunc f) → void ⇥ string {
 fn parse_signed_int(string raw) → int ⇥ string {
     mut string s ← raw.trim()
 
-    if s.starts_with("+") {
-        s ← s.slice(1, s.length()) ⊥ s
-    }
+    if s.starts_with("+") then s ← s.slice(1, s.length()) ⊥ s
 
     if s.length() ≡ 0 then throw "invalid integer literal: " + raw
 
@@ -458,9 +400,7 @@ fn parse_signed_int(string raw) → int ⇥ string {
 }
 
 fn parse_volatile(sexp.Tree t, int node_id) → bool {
-    if sexp.is_list(t, node_id) {
-        return head_sym(t, node_id) ≡ "volatile"
-    }
+    if sexp.is_list(t, node_id) ∴ head_sym(t, node_id) ≡ "volatile"
 
     return sexp.text(t, node_id) ≡ "volatile"
 }
@@ -508,12 +448,8 @@ fn parse_inst(sexp.Tree t, int item) → LirInst ⇥ string {
 
             inst.imm ← parse_signed_int(sexp.text(t, cks[1]))
         }
-        elif cty ≡ "null-ptr" {
-            inst.imm ← 0
-        }
-        else {
-            throw "unsupported const type: " + cty
-        }
+        elif cty ≡ "null-ptr" then inst.imm ← 0
+        else then throw "unsupported const type: " + cty
     }
     elif op_head ≡ "stack.addr" {
         if oks.length() ≺ 2 then throw "malformed stack.addr op"
@@ -527,9 +463,7 @@ fn parse_inst(sexp.Tree t, int item) → LirInst ⇥ string {
         inst.a ← sexp.text(t, oks[2])
         inst.disp ← parse_signed_int(sexp.text(t, oks[3]))
 
-        if oks.length() ≽ 5 {
-            inst.volatile ← parse_volatile(t, oks[4])
-        }
+        if oks.length() ≽ 5 then inst.volatile ← parse_volatile(t, oks[4])
     }
     elif op_head ≡ "store" {
         if oks.length() ≺ 4 then throw "malformed store op"
@@ -538,9 +472,7 @@ fn parse_inst(sexp.Tree t, int item) → LirInst ⇥ string {
         inst.disp ← parse_signed_int(sexp.text(t, oks[2]))
         inst.b ← sexp.text(t, oks[3])
 
-        if oks.length() ≽ 5 {
-            inst.volatile ← parse_volatile(t, oks[4])
-        }
+        if oks.length() ≽ 5 then inst.volatile ← parse_volatile(t, oks[4])
     }
     elif op_head ≡ "int" or op_head ≡ "int.ovf" or op_head ≡ "bit" or op_head ≡ "cmp" {
         if oks.length() ≺ 4 then throw "malformed binary op: " + op_head
@@ -579,9 +511,7 @@ fn parse_inst(sexp.Tree t, int item) → LirInst ⇥ string {
             }
         }
     }
-    else {
-        throw "unsupported LIR op in pure-Faber ISA emitter: " + op_head
-    }
+    else then throw "unsupported LIR op in pure-Faber ISA emitter: " + op_head
 
     return inst
 }
@@ -614,9 +544,7 @@ fn parse_block(sexp.Tree t, int node) → LirBlock ⇥ string {
             if itag ≡ "hint" {
                 let list<int> hks ← sexp.kids_of(t, item)
 
-                if hks.length() ≽ 2 and sexp.text(t, hks[1]) ≡ "cold" {
-                    is_cold ← true
-                }
+                if hks.length() ≽ 2 and sexp.text(t, hks[1]) ≡ "cold" then is_cold ← true
             }
             elif itag ≡ "params" {
                 let list<int> pks ← sexp.kids_of(t, item)
@@ -632,9 +560,7 @@ fn parse_block(sexp.Tree t, int node) → LirBlock ⇥ string {
                     }
                 }
             }
-            elif itag ≡ "inst" {
-                insts.append(parse_inst(t, item))
-            }
+            elif itag ≡ "inst" then insts.append(parse_inst(t, item))
             elif itag ≡ "br" {
                 let list<int> tks ← sexp.kids_of(t, item)
 
@@ -711,33 +637,14 @@ fn parse_block(sexp.Tree t, int node) → LirBlock ⇥ string {
                 term_trap_kind ← sexp.text(t, tks[1])
                 term_trap_site ← parse_signed_int(sexp.text(t, tks[2]))
             }
-            elif itag ≡ "unreachable" {
-                term_op ← "unreachable"
-            }
-            else {
-                throw "unsupported LIR block item: " + itag
-            }
+            elif itag ≡ "unreachable" then term_op ← "unreachable"
+            else then throw "unsupported LIR block item: " + itag
         }
     }
 
     if term_op.length() ≡ 0 then throw "block " + bname + " is missing a terminator"
 
-    return LirBlock {
-        id ← bname,
-        is_cold ← is_cold,
-        param_names ← pnames,
-        param_tys ← ptys,
-        insts ← insts,
-        term_op ← term_op,
-        term_cond ← term_cond,
-        term_t1 ← term_t1,
-        term_a1 ← term_a1,
-        term_t2 ← term_t2,
-        term_a2 ← term_a2,
-        term_vals ← term_vals,
-        term_trap_kind ← term_trap_kind,
-        term_trap_site ← term_trap_site
-    }
+    return LirBlock { id ← bname, is_cold ← is_cold, param_names ← pnames, param_tys ← ptys, insts ← insts, term_op ← term_op, term_cond ← term_cond, term_t1 ← term_t1, term_a1 ← term_a1, term_t2 ← term_t2, term_a2 ← term_a2, term_vals ← term_vals, term_trap_kind ← term_trap_kind, term_trap_site ← term_trap_site }
 }
 
 fn parse_func(sexp.Tree t, int fn_node) → LirFunc ⇥ string {
@@ -814,20 +721,11 @@ fn parse_func(sexp.Tree t, int fn_node) → LirFunc ⇥ string {
                     }
                 }
             }
-            elif tag ≡ "block" {
-                blocks.append(parse_block(t, child))
-            }
+            elif tag ≡ "block" then blocks.append(parse_block(t, child))
         }
     }
 
-    return LirFunc {
-        id ← fid,
-        name ← fname,
-        param_tys ← param_tys,
-        ret_tys ← ret_tys,
-        slots ← slots,
-        blocks ← blocks
-    }
+    return LirFunc { id ← fid, name ← fname, param_tys ← param_tys, ret_tys ← ret_tys, slots ← slots, blocks ← blocks }
 }
 
 @ public
@@ -856,22 +754,16 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
             if tag ≡ "schema" {
                 let list<int> sks ← sexp.kids_of(t, child)
 
-                if sks.length() ≺ 2 or parse_signed_int(sexp.text(t, sks[1])) ≢ 1 {
-                    throw "unsupported LIR schema version (expected 1)"
-                }
+                if sks.length() ≺ 2 or parse_signed_int(sexp.text(t, sks[1])) ≢ 1 then throw "unsupported LIR schema version (expected 1)"
 
                 seen_schema ← true
             }
-            elif tag ≡ "functions" {
-                funcs_node ← child
-            }
-            elif tag ≡ "entries" {
-                entries_node ← child
-            }
+            elif tag ≡ "functions" then funcs_node ← child
+            elif tag ≡ "entries" then entries_node ← child
         }
     }
 
-    if ¬seen_schema then throw "LIR document missing (schema 1) header"
+    if ¬ seen_schema then throw "LIR document missing (schema 1) header"
 
     if funcs_node ≺ 0 then throw "LIR document has no (functions ...) section"
 
@@ -902,9 +794,5 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
         }
     }
 
-    return LirProgram {
-        funcs ← funcs,
-        entry_names ← entry_names,
-        entry_fids ← entry_fids
-    }
+    return LirProgram { funcs ← funcs, entry_names ← entry_names, entry_fids ← entry_fids }
 }

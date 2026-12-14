@@ -76,12 +76,12 @@ fn pad_align(mut list<int> out, int align) → void {
 }
 
 fn string_bytes(string s) → list<int> {
-    let list<b8> raw ← s ↦ list<b8>
+    let lb8 raw ↤ s
     mut list<int> out ← []
 
     for from raw let b {
-        let u8 u ← b ↦ u8
-        let int v ← u ↦ int ⊥ 0
+        let u8 u ↤ b
+        let int v ↤ u ⊥ 0
         out.append(v ∧ 0xFF)
     }
 
@@ -103,9 +103,9 @@ fn find_name_idx(list<string> names, string target) → int {
     mut int i ← 0
 
     for from names let n {
-        if n ≡ target then return i
+        if n ≡ target ∴ i
 
-        i ← i + 1
+        i ↑
     }
 
     return -1
@@ -121,26 +121,15 @@ fn sort_strings(mut list<string> items) → void {
 
         for ∞ while j ≽ 0 and items[j] ≻ key {
             items[j + 1] ← items[j]
-            j ← j - 1
+            j ↓
         }
 
         items[j + 1] ← key
-        i ← i + 1
+        i ↑
     }
 }
 
-fn push_shdr(
-    mut list<int> out,
-    int sh_name,
-    int sh_type,
-    int sh_flags,
-    int sh_offset,
-    int sh_size,
-    int sh_link,
-    int sh_info,
-    int sh_addralign,
-    int sh_entsize
-) → void {
+fn push_shdr(mut list<int> out, int sh_name, int sh_type, int sh_flags, int sh_offset, int sh_size, int sh_link, int sh_info, int sh_addralign, int sh_entsize) → void {
     push_u32_le(mut out, sh_name)
     push_u32_le(mut out, sh_type)
     push_u64_le(mut out, sh_flags)
@@ -167,9 +156,7 @@ fn emit_x86_64_object(list<int> text_bytes, list<DefinedSym> defined, list<TextR
     mut list<string> def_names ← []
 
     for from defined let s {
-        if find_name_idx(def_names, s.name) ≺ 0 {
-            def_names.append(s.name)
-        }
+        if find_name_idx(def_names, s.name) ≺ 0 then def_names.append(s.name)
     }
 
     sort_strings(mut def_names)
@@ -177,9 +164,7 @@ fn emit_x86_64_object(list<int> text_bytes, list<DefinedSym> defined, list<TextR
     mut list<string> undef_names ← []
 
     for from relocs let r {
-        if find_name_idx(def_names, r.symbol) ≺ 0 and find_name_idx(undef_names, r.symbol) ≺ 0 {
-            undef_names.append(r.symbol)
-        }
+        if find_name_idx(def_names, r.symbol) ≺ 0 and find_name_idx(undef_names, r.symbol) ≺ 0 then undef_names.append(r.symbol)
     }
 
     sort_strings(mut undef_names)
@@ -195,7 +180,7 @@ fn emit_x86_64_object(list<int> text_bytes, list<DefinedSym> defined, list<TextR
 
     for from def_names let name {
         for from defined let s {
-            if s.name ≡ name and ¬s.global {
+            if s.name ≡ name and ¬ s.global {
                 sym_names.append(name)
                 sym_st_name.append(append_cstr(mut strtab, name))
                 sym_st_info.append((STB_LOCAL ⇐ 4) ∨ STT_FUNC)
@@ -314,12 +299,11 @@ fn emit_x86_64_object(list<int> text_bytes, list<DefinedSym> defined, list<TextR
 
     # Section header 0: SHT_NULL
     push_shdr(mut out, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
     # Section header 1: .text
     push_shdr(mut out, name_text, SHT_PROGBITS, SHF_ALLOC ∨ SHF_EXECINSTR, off_text, text_bytes.length(), 0, 0, 16, 0)
 
-    if has_relocs {
-        push_shdr(mut out, name_rela, SHT_RELA, SHF_INFO_LINK, off_rela, rela_bytes.length(), symtab_shndx, text_shndx, 8, 24)
-    }
+    if has_relocs then push_shdr(mut out, name_rela, SHT_RELA, SHF_INFO_LINK, off_rela, rela_bytes.length(), symtab_shndx, text_shndx, 8, 24)
 
     push_shdr(mut out, name_note, SHT_PROGBITS, 0, off_note, 0, 0, 0, 1, 0)
     push_shdr(mut out, name_symtab, SHT_SYMTAB, 0, off_symtab, symtab_bytes.length(), strtab_shndx, first_global_sym, 8, 24)
