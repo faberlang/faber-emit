@@ -8,21 +8,7 @@ locale = "en"
 import from "norma:console"
 
 @ public
-fn capabilities_json() → string {
-    return «{
-  "protocol_version": 1,
-  "target": "isa",
-  "description": "Pure-Faber direct-ISA native emitter plugin over +++ sexp lir (AArch64 Mach-O & x86-64 ELF64)",
-  "output_extension": "o",
-  "supports_package": false,
-  "supports_build": false,
-  "supports_run": false,
-  "input_tiers": ["lir"],
-  "schema_versions": {
-    "lir": 1
-  }
-}»
-}
+fn capabilities_json() → string ∴ «{↵  "protocol_version": 1,↵  "target": "isa",↵  "description": "Pure-Faber direct-ISA native emitter plugin over +++ sexp lir (AArch64 Mach-O & x86-64 ELF64)",↵  "output_extension": "o",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["lir"],↵  "schema_versions": {↵    "lir": 1↵  }↵}»
 
 @ public
 fn read_all_stdin() → string {
@@ -44,7 +30,7 @@ fn read_all_stdin() → string {
 fn extract_lir_section(string document) → string ⇥ string {
     let string trimmed ← document.trim()
 
-    if trimmed.starts_with("(") then return trimmed
+    if trimmed.starts_with("(") ∴ trimmed
 
     let list<string> lines ← document.split("\n")
     mut bool in_lir ← false
@@ -69,12 +55,10 @@ fn extract_lir_section(string document) → string ⇥ string {
             continue
         }
 
-        if in_lir {
-            out.append(line)
-        }
+        if in_lir then out.append(line)
     }
 
-    if ¬found then throw "document contains no `+++ sexp lir` section"
+    if ¬ found then throw "document contains no `+++ sexp lir` section"
 
     let string payload ← out.join("\n").trim()
 
@@ -85,13 +69,7 @@ fn extract_lir_section(string document) → string ⇥ string {
 
 @ public
 fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
-    let string line ← «{"kind":§,"category":§,"issue":§,"target":"isa","shape":§,"message":§}»(
-        json_escape(kind),
-        json_escape(category),
-        json_escape(issue),
-        json_escape(shape),
-        json_escape(message)
-    )
+    let string line ← «{"kind":§,"category":§,"issue":§,"target":"isa","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
 
     do {
         console.warn_line(line)
