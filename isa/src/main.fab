@@ -58,7 +58,7 @@ main {
     let list<string> args ← process.argv()
 
     if args.length() ≺ 1 {
-        console.warn_line("usage: faber-emit-isa <capabilities | emit [--arch <triple>] [path|-]>")
+        console.warn_line("usage: faber-emit-isa <capabilities | emit [--arch <triple>] [--opt <none|basic>] [path|-]>")
         process.exit_process(64)
     }
 
@@ -77,11 +77,12 @@ main {
     }
 
     if cmd ≢ "emit" {
-        console.warn_line("usage: faber-emit-isa <capabilities | emit [--arch <triple>] [path|-]>")
+        console.warn_line("usage: faber-emit-isa <capabilities | emit [--arch <triple>] [--opt <none|basic>] [path|-]>")
         process.exit_process(64)
     }
 
     mut string arch ← detect_default_arch()
+    mut bool opt_basic ← true
     mut string input_path ← ""
     mut int i ← 1
 
@@ -100,6 +101,47 @@ main {
         elif arg.starts_with("--arch=") {
             arch ← arg.slice(7, arg.length()) ⊥ arch
             i ← i + 1
+        }
+        elif arg ≡ "--opt" {
+            if i + 1 ≽ args.length() {
+                protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "`--opt` requires `none` or `basic`")
+                process.exit_process(64)
+            }
+
+            let string oval ← args[i + 1]
+
+            if oval ≡ "none" {
+                opt_basic ← false
+            }
+            elif oval ≡ "basic" {
+                opt_basic ← true
+            }
+            else {
+                protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unsupported `--opt` value: " + oval)
+                process.exit_process(64)
+            }
+
+            i ← i + 2
+        }
+        elif arg.starts_with("--opt=") {
+            let string oval ← arg.slice(6, arg.length()) ⊥ ""
+
+            if oval ≡ "none" {
+                opt_basic ← false
+            }
+            elif oval ≡ "basic" {
+                opt_basic ← true
+            }
+            else {
+                protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unsupported `--opt` value: " + oval)
+                process.exit_process(64)
+            }
+
+            i ← i + 1
+        }
+        elif arg.starts_with("-") and arg ≢ "-" {
+            protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unknown flag: " + arg)
+            process.exit_process(64)
         }
         else {
             input_path ← arg
@@ -127,10 +169,10 @@ main {
 
     do {
         if is_x86_64_arch(arch) {
-            obj_bytes ← x86_64.compile_lir_sexp_to_elf(lir_payload)
+            obj_bytes ← x86_64.compile_lir_sexp_to_elf(lir_payload, opt_basic)
         }
         else {
-            obj_bytes ← aarch64.compile_lir_sexp_to_macho(lir_payload)
+            obj_bytes ← aarch64.compile_lir_sexp_to_macho(lir_payload, opt_basic)
         }
     }
     catch err {
